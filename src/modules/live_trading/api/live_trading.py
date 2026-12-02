@@ -1,0 +1,509 @@
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from sqlalchemy.orm import Session
+
+from src.platform.persistence.database import get_db
+from src.platform.persistence.models import (
+    LiveTradingAccount,
+    LiveTradingAlert,
+    LiveTradingPosition,
+    LiveTradingTrade,
+    LiveTradingTransaction,
+)
+from src.modules.live_trading.service import LiveTradingService
+from src.modules.live_trading.importer import TradeImporter
+from src.modules.live_trading.monitor import check_exits_for_positions, raise_alerts_for_hits
+from src.modules.live_trading import metrics as lt_metrics
+
+router = APIRouter(prefix="/api/live-trading", tags=["live_trading"])
+
+
+def _fmt_dt(dt) -> str:
+    if dt is None:
+        return ""
+    if hasattr(dt, "strftime"):
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    return str(dt)
+
+
+# ---------- Account ----------
+
+@router.get("/accounts")
+def list_accounts(db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    accs = svc.list_accounts()
+    return {
+        "accounts": [
+            {
+                "id": a.id,
+                "name": a.name,
+                "broker": a.broker,
+                "initial_capital": a.initial_capital,
+                "enabled": a.enabled,
+                "notes": a.notes,
+                "total_realized_pnl": a.total_realized_pnl,
+                "total_trades": a.total_trades,
+                "winning_trades": a.winning_trades,
+                "win_rate": round(a.winning_trades / a.total_trades * 100, 2) if a.total_trades else 0,
+                "max_drawdown_pct": a.max_drawdown_pct,
+                "peak_equity": a.peak_equity,
+                "cost_method": getattr(a, "cost_method", "fifo") or "fifo",
+                "created_at": _fmt_dt(a.created_at),
+                "updated_at": _fmt_dt(a.updated_at),
+            }
+            for a in accs
+        ]
+    }
+
+
+@router.post("/accounts")
+def create_account(body: dict, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    name = body.get("name", "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="账户名不能为空")
+    acc = svc.create_account(
+        name=name,
+        broker=body.get("broker", ""),
+        initial_capital=float(body.get("initial_capital", 0) or 0),
+        notes=body.get("notes", ""),
+    )
+    db.commit()
+    return {"account_id": acc.id, "name": acc.name}
+
+
+@router.put("/accounts/{account_id}")
+def update_account(account_id: int, body: dict, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    fields = {}
+    for k in ("name", "broker", "initial_capital", "enabled", "notes"):
+        if k in body:
+            fields[k] = body[k]
+    acc = svc.update_account(account_id, **fields)
+    if not acc:
+        raise HTTPException(status_code=404, detail="账户不存在")
+    svc.recompute_account_stats(account_id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/accounts/{account_id}")
+def delete_account(account_id: int, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    ok = svc.delete_account(account_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="账户不存在")
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/accounts/{account_id}/recompute")
+def recompute_account(account_id: int, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    svc.recompute_account_stats(account_id)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Positions ----------
+
+@router.get("/positions")
+def list_positions(
+    account_id: int | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    svc = LiveTradingService(db)
+    pos = svc.list_positions(account_id=account_id, status=status)
+    return {
+        "positions": [
+            {
+                "id": p.id,
+                "account_id": p.account_id,
+                "account_name": p.account.name if p.account else "",
+                "stock_symbol": p.stock_symbol,
+                "stock_market": p.stock_market,
+                "stock_name": p.stock_name,
+                "quantity": p.quantity,
+                "cost_price": p.cost_price,
+                "avg_cost": p.avg_cost,
+                "current_price": p.current_price,
+                "highest_price": p.highest_price,
+                "unrealized_pnl": p.unrealized_pnl,
+                "trade_style": p.trade_style,
+                "stop_loss": p.stop_loss,
+                "target_price": p.target_price,
+                "trailing_stop_pct": p.trailing_stop_pct,
+                "trailing_trigger_pct": p.trailing_trigger_pct,
+                "max_holding_days": p.max_holding_days,
+                "status": p.status,
+                "opened_at": _fmt_dt(p.opened_at),
+                "closed_at": _fmt_dt(p.closed_at),
+                "last_monitored_at": _fmt_dt(p.last_monitored_at),
+                "notes": p.notes,
+            }
+            for p in pos
+        ]
+    }
+
+
+@router.post("/positions")
+def create_position(body: dict, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    pos = svc.create_position(
+        account_id=int(body["account_id"]),
+        stock_symbol=str(body.get("stock_symbol", "")).strip(),
+        stock_market=str(body.get("stock_market", "CN")).strip() or "CN",
+        stock_name=body.get("stock_name", ""),
+        quantity=int(body["quantity"]),
+        cost_price=float(body["cost_price"]),
+        trade_style=body.get("trade_style", "swing"),
+        stop_loss=body.get("stop_loss"),
+        target_price=body.get("target_price"),
+        trailing_stop_pct=body.get("trailing_stop_pct"),
+        trailing_trigger_pct=body.get("trailing_trigger_pct"),
+        max_holding_days=body.get("max_holding_days"),
+        notes=body.get("notes", ""),
+    )
+    db.commit()
+    return {"position_id": pos.id}
+
+
+@router.put("/positions/{position_id}")
+def update_position(position_id: int, body: dict, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    fields = {}
+    for k in (
+        "stock_symbol", "stock_market", "stock_name", "quantity", "cost_price",
+        "avg_cost", "stop_loss", "target_price", "trailing_stop_pct",
+        "trailing_trigger_pct", "max_holding_days", "trade_style", "notes", "status",
+    ):
+        if k in body:
+            fields[k] = body[k]
+    pos = svc.update_position(position_id, **fields)
+    if not pos:
+        raise HTTPException(status_code=404, detail="持仓不存在")
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/positions/{position_id}/close")
+def close_manual(position_id: int, body: dict | None = None, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    pos = svc.get_position(position_id)
+    if not pos:
+        raise HTTPException(status_code=404, detail="持仓不存在")
+    exit_price = float((body or {}).get("exit_price") or pos.current_price or pos.cost_price)
+    qty = int((body or {}).get("quantity") or pos.quantity)
+    fees = float((body or {}).get("fees", 0) or 0)
+    reason = (body or {}).get("exit_reason", "manual")
+
+    if qty <= 0 or qty > pos.quantity:
+        raise HTTPException(status_code=400, detail="数量无效")
+
+    entry_value = (pos.avg_cost or pos.cost_price) * qty
+    exit_value = exit_price * qty
+    pnl = round(exit_value - entry_value - fees, 4)
+    pnl_pct = round(pnl / (entry_value + fees) * 100, 4) if (entry_value + fees) else 0
+
+    from datetime import timezone
+    from datetime import datetime as _dt
+    opened_dt = pos.opened_at.replace(tzinfo=timezone.utc) if pos.opened_at and pos.opened_at.tzinfo is None else pos.opened_at
+    closed_dt = _dt.now(timezone.utc)
+    hold_days = (closed_dt - opened_dt).days if opened_dt else 0
+
+    trade = svc.create_trade(
+        account_id=pos.account_id,
+        stock_symbol=pos.stock_symbol,
+        stock_market=pos.stock_market,
+        stock_name=pos.stock_name,
+        quantity=qty,
+        entry_price=(pos.avg_cost or pos.cost_price),
+        exit_price=exit_price,
+        fees=fees,
+        pnl=pnl,
+        pnl_pct=pnl_pct,
+        trade_style=pos.trade_style,
+        holding_days=hold_days,
+        opened_at=opened_dt,
+        closed_at=closed_dt,
+        exit_reason=reason,
+    )
+
+    if qty >= pos.quantity:
+        pos.status = "closed"
+        pos.closed_at = closed_dt
+    else:
+        pos.quantity -= qty
+        pos.cost_price = pos.cost_price
+        pos.avg_cost = pos.avg_cost
+
+    svc.recompute_account_stats(pos.account_id)
+    db.commit()
+    return {"trade_id": trade.id, "pnl": trade.pnl}
+
+
+@router.delete("/positions/{position_id}")
+def delete_position(position_id: int, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    ok = svc.delete_position(position_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="持仓不存在")
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Trades ----------
+
+@router.get("/trades")
+def list_trades(
+    account_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
+    svc = LiveTradingService(db)
+    items, total = svc.list_trades(account_id=account_id, limit=limit, offset=offset)
+    return {
+        "total": total,
+        "trades": [
+            {
+                "id": t.id,
+                "account_id": t.account_id,
+                "account_name": (db.query(LiveTradingAccount.name).filter(LiveTradingAccount.id == t.account_id).scalar() or "") if t.account_id else "",
+                "stock_symbol": t.stock_symbol,
+                "stock_market": t.stock_market,
+                "stock_name": t.stock_name,
+                "quantity": t.quantity,
+                "entry_price": t.entry_price,
+                "exit_price": t.exit_price,
+                "fees": t.fees,
+                "pnl": t.pnl,
+                "pnl_pct": t.pnl_pct,
+                "trade_style": t.trade_style,
+                "holding_days": t.holding_days,
+                "exit_reason": t.exit_reason,
+                "import_batch": t.import_batch,
+                "opened_at": _fmt_dt(t.opened_at),
+                "closed_at": _fmt_dt(t.closed_at),
+                "notes": t.notes,
+            }
+            for t in items
+        ],
+    }
+
+
+@router.delete("/trades/{trade_id}")
+def delete_trade(trade_id: int, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    ok = svc.delete_trade(trade_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="交易不存在")
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Import ----------
+
+@router.post("/import/dry-run")
+async def import_dry_run(
+    account_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    content = await file.read()
+    importer = TradeImporter(db, account_id)
+    return importer.dry_run(content, file.filename or "")
+
+
+@router.post("/import/execute")
+async def import_execute(
+    account_id: int,
+    file: UploadFile = File(...),
+    mode: str = "insert",
+    db: Session = Depends(get_db),
+):
+    content = await file.read()
+    importer = TradeImporter(db, account_id)
+    try:
+        result = importer.import_records(content, file.filename or "", mode=mode)
+        db.commit()
+        return result
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------- 成本方式 / 原始流水 ----------
+
+@router.post("/recalculate")
+def recalculate(
+    account_id: int,
+    method: str = "fifo",
+    db: Session = Depends(get_db),
+):
+    """
+    按指定成本结转方式重算。
+
+    method: fifo（先进先出）/ lifo（后进先出）
+    用 live_trading_transactions 里的原始流水重跑配对，
+    会重建该账户的 trades 和 positions（流水本身不动）。
+    """
+    importer = TradeImporter(db, account_id)
+    try:
+        return importer.rebuild(method=method)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/transactions")
+def list_transactions(
+    account_id: int | None = None,
+    symbol: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """原始成交流水（逐笔买入/卖出），按时间升序"""
+    q = db.query(LiveTradingTransaction)
+    if account_id:
+        q = q.filter(LiveTradingTransaction.account_id == account_id)
+    if symbol:
+        q = q.filter(LiveTradingTransaction.stock_symbol == symbol)
+    # 同日多笔必须按入库顺序，和 rebuild() 的配对顺序保持一致
+    items = q.order_by(
+        LiveTradingTransaction.trade_date.asc(),
+        LiveTradingTransaction.id.asc(),
+    ).all()
+    return {
+        "total": len(items),
+        "transactions": [
+            {
+                "id": t.id,
+                "account_id": t.account_id,
+                "stock_symbol": t.stock_symbol,
+                "stock_market": t.stock_market,
+                "stock_name": t.stock_name,
+                "trade_date": _fmt_dt(t.trade_date),
+                "direction": t.direction,
+                "price": t.price,
+                "quantity": t.quantity,
+                "amount": t.amount,
+                "fees": t.fees,
+                "source": t.source,
+            }
+            for t in items
+        ],
+    }
+
+
+# ---------- Alerts ----------
+
+@router.get("/alerts")
+def list_alerts(
+    account_id: int | None = None,
+    acknowledged: bool | None = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    svc = LiveTradingService(db)
+    alerts = svc.list_alerts(account_id=account_id, acknowledged=acknowledged, limit=limit)
+    return {
+        "alerts": [
+            {
+                "id": a.id,
+                "account_id": a.account_id,
+                "position_id": a.position_id,
+                "stock_symbol": a.stock_symbol,
+                "stock_market": a.stock_market,
+                "alert_type": a.alert_type,
+                "current_price": a.current_price,
+                "threshold": a.threshold,
+                "trigger_snapshot": a.trigger_snapshot,
+                "message": a.message,
+                "acknowledged": a.acknowledged,
+                "acknowledged_at": _fmt_dt(a.acknowledged_at),
+                "notified": a.notified,
+                "notified_at": _fmt_dt(a.notified_at),
+                "created_at": _fmt_dt(a.created_at),
+            }
+            for a in alerts
+        ]
+    }
+
+
+@router.post("/alerts/{alert_id}/acknowledge")
+def acknowledge_alert(alert_id: int, db: Session = Depends(get_db)):
+    svc = LiveTradingService(db)
+    ok = svc.acknowledge_alert(alert_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="提醒不存在")
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/alerts/acknowledge-all")
+def acknowledge_all_alerts(account_id: int, db: Session = Depends(get_db)):
+    from datetime import datetime, timezone
+    db.query(LiveTradingAlert).filter(
+        LiveTradingAlert.account_id == account_id,
+        LiveTradingAlert.acknowledged == False,
+    ).update({
+        LiveTradingAlert.acknowledged: True,
+        LiveTradingAlert.acknowledged_at: datetime.now(timezone.utc),
+    }, synchronize_session=False)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Manual scan ----------
+
+@router.post("/scan")
+async def manual_scan(account_id: int | None = None, db: Session = Depends(get_db)):
+    q = db.query(LiveTradingPosition).filter(LiveTradingPosition.status == "open")
+    if account_id is not None:
+        q = q.filter(LiveTradingPosition.account_id == account_id)
+    open_pos = q.all()
+    hits = check_exits_for_positions(db, open_pos)
+    alerts = raise_alerts_for_hits(db, hits)
+    db.commit()
+    return {
+        "positions_checked": len(open_pos),
+        "hits": len(hits),
+        "alerts_created": len(alerts),
+    }
+
+
+# ---------- Metrics ----------
+
+@router.get("/metrics/summary")
+def metrics_summary(account_id: int, db: Session = Depends(get_db)):
+    return lt_metrics.summary_stats(db, account_id)
+
+
+@router.get("/metrics/equity-curve")
+def metrics_equity_curve(account_id: int, db: Session = Depends(get_db)):
+    return {"curve": lt_metrics.build_equity_curve(db, account_id)}
+
+
+@router.get("/metrics/style")
+def metrics_style(account_id: int, db: Session = Depends(get_db)):
+    return {"styles": lt_metrics.style_analysis(db, account_id)}
+
+
+@router.get("/metrics/attribution")
+def metrics_attribution(account_id: int, top_n: int = 20, db: Session = Depends(get_db)):
+    return {"items": lt_metrics.attribution(db, account_id, top_n=top_n)}
+
+
+@router.get("/metrics/distribution")
+def metrics_distribution(account_id: int, bins: int = 10, db: Session = Depends(get_db)):
+    return {"bins": lt_metrics.pnl_distribution(db, account_id, bins=bins)}
+
+
+@router.get("/metrics/calendar")
+def metrics_calendar(account_id: int, days: int = 90, db: Session = Depends(get_db)):
+    return {"days": lt_metrics.calendar_summary(db, account_id, days=days)}
+
+
+@router.get("/metrics/benchmark")
+def metrics_benchmark(account_id: int, benchmark: str = "沪深300", db: Session = Depends(get_db)):
+    return lt_metrics.benchmark_comparison(db, account_id, benchmark=benchmark)

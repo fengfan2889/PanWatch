@@ -422,6 +422,7 @@ def get_portfolio_summary(
                 "total_pnl_pct": 0,
                 "available_funds": 0,
                 "total_assets": 0,
+                "quotes_complete": True,
             }
         }
 
@@ -454,6 +455,7 @@ def get_portfolio_summary(
         acc_market_value = 0
         acc_cost = 0
         acc_daily_pnl = 0
+        acc_quotes_complete = True
 
         positions_sorted = sorted(
             list(acc.positions or []),
@@ -488,7 +490,7 @@ def get_portfolio_summary(
 
             if daily_fields["daily_move_status"] in ("closed", "pre_market"):
                 daily_pnl = 0.0
-            elif daily_fields["daily_move_status"] == "current" and current_price is not None and prev_close and prev_close > 0:
+            elif daily_fields["daily_move_status"] == "current" and current_price is not None and current_price > 0 and prev_close and prev_close > 0:
                 daily_pnl = (current_price - prev_close) * pos.quantity * rate
                 daily_pnl_pct = (current_price - prev_close) / prev_close * 100
                 acc_daily_pnl += daily_pnl
@@ -497,7 +499,12 @@ def get_portfolio_summary(
             cost_cny = cost * rate  # 假设成本价也是原币种
             acc_cost += cost_cny
 
-            if current_price is not None:
+            if current_price is None or current_price <= 0:
+                acc_quotes_complete = False
+
+            # 行情缺失或返回异常 0 价时，市值/盈亏保持 None，前端显示 --；
+            # 否则会把持仓成本全算成亏损，总盈亏百分比被压成 -100%。
+            if current_price is not None and current_price > 0:
                 market_value = current_price * pos.quantity  # 原币种市值
                 market_value_cny = market_value * rate  # 人民币市值
                 pnl = market_value_cny - cost_cny
@@ -518,7 +525,7 @@ def get_portfolio_summary(
                 "sort_order": pos.sort_order or 0,
                 "trading_style": pos.trading_style,
                 "current_price": current_price,
-                "current_price_cny": round(current_price * rate, 2) if current_price else None,
+                "current_price_cny": round(current_price * rate, 2) if current_price is not None and current_price > 0 else None,
                 "change_pct": change_pct,
                 "market_value": round(market_value, 2) if market_value else None,
                 "market_value_cny": round(market_value_cny, 2) if market_value_cny else None,
@@ -550,6 +557,7 @@ def get_portfolio_summary(
             "total_pnl_pct": round(acc_pnl_pct, 2),
             "total_daily_pnl": round(acc_daily_pnl, 2),
             "total_assets": round(acc_total_assets, 2),
+            "quotes_complete": acc_quotes_complete,
             "positions": positions_data,
         })
 
@@ -557,6 +565,8 @@ def get_portfolio_summary(
         grand_total_cost += acc_cost
         grand_available_funds += acc.available_funds
         grand_daily_pnl += acc_daily_pnl
+
+    grand_quotes_complete = all(a["quotes_complete"] for a in account_summaries)
 
     if include_quotes:
         grand_pnl = grand_total_market_value - grand_total_cost
@@ -586,6 +596,7 @@ def get_portfolio_summary(
             "total_daily_pnl": round(grand_daily_pnl, 2),
             "available_funds": round(grand_available_funds, 2),
             "total_assets": round(grand_total_assets, 2),
+            "quotes_complete": grand_quotes_complete,
         },
         "exchange_rates": {
             "HKD_CNY": hkd_rate,

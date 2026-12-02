@@ -177,7 +177,8 @@ export async function fetchAPI<T>(path: string, options?: ApiRequestOptions): Pr
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  if (options?.body) {
+  // FormData 要由浏览器自动补 multipart boundary，手动设 JSON 会让上传解析失败
+  if (options?.body && !(typeof FormData !== 'undefined' && options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json'
   }
 

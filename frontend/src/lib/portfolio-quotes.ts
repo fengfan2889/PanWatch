@@ -1,3 +1,7 @@
+/** 0 价/NaN 都视为无有效行情，避免盈亏被算成 -100% */
+const hasQuotePrice = (price: number | null | undefined): price is number =>
+  price != null && Number.isFinite(price) && price > 0
+
 export interface DisplayQuote {
   current_price: number | null
   change_pct: number | null
@@ -46,6 +50,8 @@ export interface AccountSummary {
   total_pnl_pct: number
   total_daily_pnl: number
   total_assets: number
+  /** 后端标记：该账户是否所有持仓都拿到了有效行情 */
+  quotes_complete?: boolean
   positions: Position[]
 }
 
@@ -59,6 +65,7 @@ export interface PortfolioSummary {
     total_daily_pnl: number
     available_funds: number
     total_assets: number
+    quotes_complete?: boolean
   }
   exchange_rates?: {
     HKD_CNY: number
@@ -120,7 +127,7 @@ export const mergePortfolioQuotes = (
       let daily_pnl: number | null = null
       let daily_pnl_pct: number | null = null
 
-      if (current_price != null) {
+      if (hasQuotePrice(current_price)) {
         market_value = current_price * pos.quantity
         market_value_cny = market_value * rate
         accMarketValue += market_value_cny
@@ -130,7 +137,7 @@ export const mergePortfolioQuotes = (
 
       if (daily_move_status === 'closed' || daily_move_status === 'pre_market') {
         daily_pnl = 0
-      } else if (current_price != null && change_pct != null && change_pct !== -100) {
+      } else if (hasQuotePrice(current_price) && change_pct != null && change_pct !== -100) {
         const prev = current_price / (1 + change_pct / 100)
         if (isFinite(prev) && prev > 0) {
           daily_pnl = round2((current_price - prev) * pos.quantity * rate)

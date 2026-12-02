@@ -1,6 +1,6 @@
 import { Suspense, useState, useEffect, useRef } from 'react'
 import { Routes, Route, NavLink, useLocation, Navigate } from 'react-router-dom'
-import { TrendingUp, Bot, ScrollText, Settings, List, Database, Clock, LayoutDashboard, Github, BellRing, Sparkles, Activity, ClipboardCheck, MessageCircle, Compass } from 'lucide-react'
+import { TrendingUp, Bot, ScrollText, Settings, List, Database, Clock, LayoutDashboard, Github, BellRing, Sparkles, Activity, ClipboardCheck, MessageCircle, Compass, Wallet } from 'lucide-react'
 import { useTheme } from '@/hooks/use-theme'
 import { appApi } from '@panwatch/api/app'
 import { fetchAPI, isAuthenticated } from '@panwatch/api/client'
@@ -31,6 +31,7 @@ const {
   AnalysisDetailPage,
   PriceAlertsPage,
   PaperTradingPage,
+  LiveTradingPage,
   EvaluationsPage,
   AssistantPage,
 } = routePages
@@ -40,6 +41,7 @@ const NAV_ITEMS: Array<{ to: string; icon: typeof LayoutDashboard; labelKey: Nav
   { to: '/portfolio', icon: List, labelKey: 'portfolio' },
   { to: '/assistant', icon: MessageCircle, labelKey: 'assistant' },
   { to: '/opportunities', icon: Sparkles, labelKey: 'opportunities' },
+  { to: '/live-trading', icon: Wallet, labelKey: 'liveTrading' },
   { to: '/paper-trading', icon: Activity, labelKey: 'paperTrading' },
   { to: '/alerts', icon: BellRing, labelKey: 'alerts' },
   { to: '/agents', icon: Bot, labelKey: 'agents' },
@@ -98,10 +100,10 @@ function App() {
     icon: item.icon,
     label: t(`navigation:items.${item.labelKey}`),
   }))
-  const desktopPrimaryNavItems = navItems.slice(0, 5)
-  const desktopMoreNavItems = navItems.slice(5)
-  const mobilePrimaryNavItems = navItems.slice(0, 5)
-  const mobileMoreNavItems = navItems.slice(5)
+  const desktopPrimaryNavItems = navItems.slice(0, 6)
+  const desktopMoreNavItems = navItems.slice(6)
+  const mobilePrimaryNavItems = navItems.slice(0, 6)
+  const mobileMoreNavItems = navItems.slice(6)
 
   useEffect(() => {
     appApi.version()
@@ -309,6 +311,7 @@ function App() {
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />
               <Route path="/paper-trading" element={<PaperTradingPage />} />
+              <Route path="/live-trading" element={<LiveTradingPage />} />
               <Route path="/alerts" element={<PriceAlertsPage />} />
               <Route path="/assistant" element={<AssistantPage />} />
               <Route path="/assistant/:conversationId" element={<AssistantPage />} />

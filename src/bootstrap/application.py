@@ -36,6 +36,7 @@ from src.modules.market.api import (
     quotes,
     stocks,
 )
+from src.modules.live_trading.api import api_router as live_trading_api
 from src.modules.paper_trading.api import paper_trading
 from src.modules.portfolio.api import accounts, dashboard, history
 from src.modules.research.api import (
@@ -177,6 +178,10 @@ app.include_router(
     paper_trading.router,
     prefix="/api/paper-trading",
     tags=["paper-trading"],
+    dependencies=protected,
+)
+app.include_router(
+    live_trading_api,
     dependencies=protected,
 )
 app.include_router(

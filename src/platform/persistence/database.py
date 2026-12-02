@@ -206,6 +206,12 @@ def _backup_db_before_migration() -> None:
 def _migrate(engine):
     """增量 schema 迁移（SQLite ALTER TABLE ADD COLUMN）"""
     migrations = [
+        # 实操盘成本结转方式（fifo / lifo）
+        (
+            "live_trading_accounts",
+            "cost_method",
+            "ALTER TABLE live_trading_accounts ADD COLUMN cost_method TEXT NOT NULL DEFAULT 'fifo'",
+        ),
         # Phase 1(模拟盘求真):持仓期最高价,移动止损用
         (
             "paper_trading_positions",

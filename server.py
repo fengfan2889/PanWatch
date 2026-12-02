@@ -28,6 +28,7 @@ from src.platform.ai.ai_client import AIClient
 from src.platform.ai.ai_failover import build_failover_client
 from src.platform.notifications.notifier import NotifierManager
 from src.modules.automation.agent_scheduler import AgentScheduler
+from src.modules.live_trading.scheduler import LiveTradingScheduler
 from src.modules.market.price_alert_scheduler import PriceAlertScheduler
 from src.modules.paper_trading.paper_trading_scheduler import PaperTradingScheduler
 from src.modules.research.context_scheduler import ContextMaintenanceScheduler
@@ -51,6 +52,7 @@ logger = logging.getLogger(__name__)
 scheduler: AgentScheduler | None = None
 price_alert_scheduler: PriceAlertScheduler | None = None
 paper_trading_scheduler: PaperTradingScheduler | None = None
+live_trading_scheduler: LiveTradingScheduler | None = None
 context_maintenance_scheduler: ContextMaintenanceScheduler | None = None
 
 
@@ -1540,7 +1542,7 @@ async def lifespan(app):
     except Exception as e:
         logger.warning(f"交易日历预热调度失败: {e}")
 
-    global scheduler, price_alert_scheduler, paper_trading_scheduler, context_maintenance_scheduler
+    global scheduler, price_alert_scheduler, paper_trading_scheduler, live_trading_scheduler, context_maintenance_scheduler
     scheduler = build_scheduler()
     scheduler.start()
     logger.info("Agent 调度器已启动")
@@ -1564,6 +1566,16 @@ async def lifespan(app):
         logger.info("模拟盘调度器已启动")
     except Exception as e:
         logger.error(f"模拟盘调度器启动失败: {e}")
+    try:
+        settings = Settings()
+        live_trading_scheduler = LiveTradingScheduler(
+            timezone=settings.app_timezone,
+            interval_seconds=60,
+        )
+        live_trading_scheduler.start()
+        logger.info("实操盘调度器已启动")
+    except Exception as e:
+        logger.error(f"实操盘调度器启动失败: {e}")
     try:
         settings = Settings()
         context_maintenance_scheduler = ContextMaintenanceScheduler(
@@ -1597,6 +1609,9 @@ async def lifespan(app):
         if paper_trading_scheduler:
             paper_trading_scheduler.shutdown()
             logger.info("模拟盘调度器已关闭")
+        if live_trading_scheduler:
+            live_trading_scheduler.shutdown()
+            logger.info("实操盘调度器已关闭")
         if context_maintenance_scheduler:
             context_maintenance_scheduler.shutdown()
             logger.info("上下文维护调度器已关闭")

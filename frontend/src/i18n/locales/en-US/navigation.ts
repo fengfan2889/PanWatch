@@ -8,6 +8,7 @@ export const navigation = {
     portfolio: 'Portfolio',
     opportunities: 'Opportunities',
     paperTrading: 'Paper trading',
+    liveTrading: 'Live trading',
     assistant: 'Assistant',
     alerts: 'Alerts',
     agents: 'Agents',

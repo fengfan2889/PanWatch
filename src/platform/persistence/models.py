@@ -1473,3 +1473,170 @@ class MCPCallLog(Base):
     duration_ms = Column(Integer, default=0)
     client_ip = Column(String, nullable=True)
     called_at = Column(DateTime, server_default=func.now())
+
+
+class LiveTradingAccount(Base):
+    """实操盘账户（多账户，真实券商账户）"""
+
+    __tablename__ = "live_trading_accounts"
+    __table_args__ = (
+        Index("ix_live_account_enabled", "enabled"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False)
+    broker = Column(String, default="")
+    initial_capital = Column(Float, nullable=False, default=0.0)
+    enabled = Column(Boolean, default=True)
+    notes = Column(Text, default="")
+    total_realized_pnl = Column(Float, nullable=False, default=0.0)
+    total_trades = Column(Integer, nullable=False, default=0)
+    winning_trades = Column(Integer, nullable=False, default=0)
+    # 成本结转方式：fifo=先进先出 / lifo=后进先出，影响已实现盈亏和剩余持仓成本
+    cost_method = Column(String, nullable=False, default="fifo", server_default="fifo")
+    max_drawdown_pct = Column(Float, nullable=False, default=0.0)
+    peak_equity = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class LiveTradingPosition(Base):
+    """实操盘持仓（open/closed；含监控规则）"""
+
+    __tablename__ = "live_trading_positions"
+    __table_args__ = (
+        Index("ix_live_pos_account", "account_id"),
+        Index("ix_live_pos_status", "status"),
+        Index("ix_live_pos_symbol", "stock_symbol", "stock_market"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(
+        Integer, ForeignKey("live_trading_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    # API 层会取 p.account.name（list_positions），没有这个关联会 AttributeError → 500，
+    # 前端持仓列表就变成空的
+    account = relationship("LiveTradingAccount")
+    stock_symbol = Column(String, nullable=False)
+    stock_market = Column(String, nullable=False, default="CN")
+    stock_name = Column(String, default="")
+    quantity = Column(Integer, nullable=False, default=0)
+    cost_price = Column(Float, nullable=False)
+    avg_cost = Column(Float, nullable=True)
+    current_price = Column(Float, nullable=True)
+    highest_price = Column(Float, nullable=True)
+    unrealized_pnl = Column(Float, nullable=False, default=0.0)
+    trade_style = Column(String, default="swing")
+    stop_loss = Column(Float, nullable=True)
+    target_price = Column(Float, nullable=True)
+    trailing_stop_pct = Column(Float, nullable=True)
+    trailing_trigger_pct = Column(Float, nullable=True)
+    max_holding_days = Column(Integer, nullable=True)
+    status = Column(String, nullable=False, default="open")
+    opened_at = Column(DateTime, server_default=func.now())
+    closed_at = Column(DateTime, nullable=True)
+    last_monitored_at = Column(DateTime, nullable=True)
+    notes = Column(Text, default="")
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class LiveTradingTrade(Base):
+    """实操盘已平仓交易（FIFO 配对生成）"""
+
+    __tablename__ = "live_trading_trades"
+    __table_args__ = (
+        Index("ix_live_trade_account", "account_id"),
+        Index("ix_live_trade_closed", "closed_at"),
+        Index("ix_live_trade_symbol", "stock_symbol", "stock_market"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(
+        Integer, ForeignKey("live_trading_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    stock_symbol = Column(String, nullable=False)
+    stock_market = Column(String, nullable=False, default="CN")
+    stock_name = Column(String, default="")
+    quantity = Column(Integer, nullable=False)
+    entry_price = Column(Float, nullable=False)
+    exit_price = Column(Float, nullable=False)
+    fees = Column(Float, nullable=False, default=0.0)
+    pnl = Column(Float, nullable=False, default=0.0)
+    pnl_pct = Column(Float, nullable=False, default=0.0)
+    trade_style = Column(String, default="swing")
+    holding_days = Column(Integer, default=0)
+    opened_at = Column(DateTime, nullable=True)
+    closed_at = Column(DateTime, nullable=False)
+    exit_reason = Column(String, default="manual")
+    import_batch = Column(String, default="")
+    notes = Column(Text, default="")
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class LiveTradingTransaction(Base):
+    """
+    实操盘原始成交流水（每一笔买入/卖出）。
+
+    存这个表的目的有两个：
+      1. 支持 FIFO / LIFO 切换——换算法时直接拿原始流水重算，
+         不用重新导一次 Excel
+      2. 前端能显示真正的逐笔流水，而不是从配对结果反推出来的
+
+    live_trading_trades 是"配对后的结果"，本表是"配对前的原料"。
+    """
+
+    __tablename__ = "live_trading_transactions"
+    __table_args__ = (
+        Index("ix_live_tx_account", "account_id"),
+        Index("ix_live_tx_symbol", "stock_symbol", "stock_market"),
+        Index("ix_live_tx_date", "trade_date"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(
+        Integer, ForeignKey("live_trading_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    stock_symbol = Column(String, nullable=False)
+    stock_market = Column(String, nullable=False, default="CN")
+    stock_name = Column(String, default="")
+    trade_date = Column(DateTime, nullable=False)
+    direction = Column(String, nullable=False)      # buy / sell
+    price = Column(Float, nullable=False, default=0.0)
+    quantity = Column(Integer, nullable=False, default=0)
+    amount = Column(Float, default=0.0)             # 成交金额（不含费）
+    fees = Column(Float, default=0.0)
+    source = Column(String, default="import")       # import / manual / derived
+    import_batch = Column(String, default="")
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class LiveTradingAlert(Base):
+    """实操盘监控提醒记录"""
+
+    __tablename__ = "live_trading_alerts"
+    __table_args__ = (
+        Index("ix_live_alert_account", "account_id"),
+        Index("ix_live_alert_position", "position_id"),
+        Index("ix_live_alert_ack", "acknowledged", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(
+        Integer, ForeignKey("live_trading_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    position_id = Column(
+        Integer, ForeignKey("live_trading_positions.id", ondelete="CASCADE"), nullable=False
+    )
+    stock_symbol = Column(String, nullable=False)
+    stock_market = Column(String, nullable=False, default="CN")
+    alert_type = Column(String, nullable=False)
+    current_price = Column(Float, nullable=True)
+    threshold = Column(Float, nullable=True)
+    trigger_snapshot = Column(JSON, default={})
+    message = Column(Text, default="")
+    acknowledged = Column(Boolean, default=False)
+    acknowledged_at = Column(DateTime, nullable=True)
+    notified = Column(Boolean, default=False)
+    notified_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())

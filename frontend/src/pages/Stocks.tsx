@@ -40,10 +40,61 @@ import type { AgentResult, StockAgentInfo, Stock, Account, AgentConfig, Schedule
 import { AccountDialog } from '@/components/portfolio/AccountDialog'
 import { NewsDialog } from '@/components/portfolio/NewsDialog'
 import { PositionDialog } from '@/components/portfolio/PositionDialog'
+import { StockTradeHistoryDialog } from '@/components/portfolio/StockTradeHistoryDialog'
 import { useQuoteRefresh } from '@/hooks/useQuoteRefresh'
+import { loadSort, saveSort } from '@/lib/persisted-sort'
 
 const emptyStockForm: StockForm = { symbol: '', name: '', market: 'CN', asset_type: 'stock' }
 const emptyAccountForm: AccountForm = { name: '', available_funds: '0' }
+
+/** 行情缺失（含异常 0 价）时一律按“无报价”处理，避免盈亏被算成 -100% */
+const hasQuotePrice = (price: number | null | undefined): price is number =>
+  price != null && Number.isFinite(price) && price > 0
+
+/** 持仓表格可排序的列 */
+type PositionSortKey =
+  | 'symbol'
+  | 'current_price'
+  | 'change_pct'
+  | 'cost_price'
+  | 'quantity'
+  | 'market_value'
+  | 'pnl'
+  | 'daily_pnl'
+
+type PositionSort = { key: PositionSortKey; dir: 'asc' | 'desc' } | null
+
+/** 排序状态存 localStorage，刷新后沿用 */
+const POSITION_SORT_STORAGE_KEY = 'panwatch_position_sort_portfolio'
+const POSITION_SORT_KEYS: readonly PositionSortKey[] = [
+  'symbol', 'current_price', 'change_pct', 'cost_price',
+  'quantity', 'market_value', 'pnl', 'daily_pnl',
+]
+
+/**
+ * 按指定列排序持仓。
+ * 空值（没有行情的现价/涨跌/市值/盈亏）无论升降序都排在最后，
+ * 否则降序时一排 "--" 会顶到最上面。
+ */
+const sortPositions = (list: Position[], sort: PositionSort): Position[] => {
+  if (!sort) return list
+  const sign = sort.dir === 'asc' ? 1 : -1
+  return [...list].sort((a, b) => {
+    if (sort.key === 'symbol') {
+      return sign * a.symbol.localeCompare(b.symbol)
+    }
+    const pick = (p: Position): number | null => {
+      if (sort.key === 'market_value') return p.market_value_cny ?? p.market_value ?? null
+      return (p[sort.key as keyof Position] as number | null | undefined) ?? null
+    }
+    const av = pick(a)
+    const bv = pick(b)
+    if (av == null && bv == null) return 0
+    if (av == null) return 1
+    if (bv == null) return -1
+    return sign * (av - bv)
+  })
+}
 
 const buildQuoteItemsFrom = (stockList: Stock[], portfolio: PortfolioSummary | null): QuoteRequestItem[] => {
   const items: QuoteRequestItem[] = []
@@ -95,6 +146,27 @@ export default function StocksPage() {
   const [portfolioRaw, setPortfolioRaw] = useState<PortfolioSummary | null>(null)
   const [portfolioLoading, setPortfolioLoading] = useState(false)
   const [expandedAccounts, setExpandedAccounts] = useState<Set<number>>(new Set())
+  // 持仓表格排序状态；点列头循环：首次 → 再点反向 → 第三次取消
+  const [positionSort, setPositionSort] = useState<PositionSort>(
+    () => loadSort(POSITION_SORT_STORAGE_KEY, POSITION_SORT_KEYS),
+  )
+
+  useEffect(() => {
+    saveSort(POSITION_SORT_STORAGE_KEY, positionSort)
+  }, [positionSort])
+  // 点击代码 → 查看该股票的历史交易（买入卖出连线）
+  const [historyStock, setHistoryStock] = useState<{ symbol: string; name: string } | null>(null)
+
+  const togglePositionSort = useCallback((key: PositionSortKey) => {
+    setPositionSort(prev => {
+      if (!prev || prev.key !== key) {
+        // 代码列默认升序，数值列默认降序（先看最大的）
+        return { key, dir: key === 'symbol' ? 'asc' : 'desc' }
+      }
+      if (prev.dir === 'asc') return { key, dir: 'desc' }
+      return null
+    })
+  }, [])
 
   // Quotes for all stocks (used in stock list)
   const [quotes, setQuotes] = useState<Record<string, DisplayQuote>>({})
@@ -1227,8 +1299,39 @@ export default function StocksPage() {
     return { suggestion: null, kline: null }
   }
 
+  /** 可排序表头：点击切换排序，右侧显示方向箭头 */
+  const renderSortableTh = (
+    key: PositionSortKey,
+    label: string,
+    align: 'left' | 'right' | 'center' = 'right',
+  ) => {
+    const active = positionSort?.key === key
+    const alignCls = align === 'left' ? 'text-left' : align === 'center' ? 'text-center' : 'text-right'
+    return (
+      <th className={`${alignCls} px-4 py-2 text-[11px] font-semibold text-muted-foreground`}>
+        <button
+          type="button"
+          onClick={() => togglePositionSort(key)}
+          className={`inline-flex items-center gap-0.5 select-none transition-colors hover:text-foreground ${active ? 'text-foreground' : ''}`}
+          aria-sort={active ? (positionSort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+          title={stockT('stocksPage.messages.sortHint')}
+        >
+          <span>{label}</span>
+          <span className={`text-[9px] leading-none ${active ? '' : 'opacity-30'}`}>
+            {active ? (positionSort!.dir === 'asc' ? '▲' : '▼') : '⇅'}
+          </span>
+        </button>
+      </th>
+    )
+  }
+
   const unpricedAccountIds = new Set(
-    (portfolio?.accounts || []).filter(account => account.positions.some(position => position.current_price == null)).map(account => account.id),
+    (portfolio?.accounts || [])
+      .filter(account =>
+        account.quotes_complete === false ||
+        account.positions.some(position => !hasQuotePrice(position.current_price)),
+      )
+      .map(account => account.id),
   )
   const portfolioTotalsReady = unpricedAccountIds.size === 0
 
@@ -1707,21 +1810,21 @@ export default function StocksPage() {
                         <table className="w-full">
                           <thead>
                             <tr className="border-b border-border/30 bg-accent/20">
-                              <th className="text-left px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.stock')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.currentPrice')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.change')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.cost')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.holding')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.marketValue')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.pnl')}</th>
-                              <th className="text-right px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.today')}</th>
+                              {renderSortableTh('symbol', stockT('stocksPage.messages.stock'), 'left')}
+                              {renderSortableTh('current_price', stockT('stocksPage.messages.currentPrice'))}
+                              {renderSortableTh('change_pct', stockT('stocksPage.messages.change'))}
+                              {renderSortableTh('cost_price', stockT('stocksPage.messages.cost'))}
+                              {renderSortableTh('quantity', stockT('stocksPage.messages.holding'))}
+                              {renderSortableTh('market_value', stockT('stocksPage.messages.marketValue'))}
+                              {renderSortableTh('pnl', stockT('stocksPage.messages.pnl'))}
+                              {renderSortableTh('daily_pnl', stockT('stocksPage.messages.today'))}
                               <th className="text-center px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.style')}</th>
                               <th className="text-left px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.agent')}</th>
                               <th className="text-center px-4 py-2 text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.actions')}</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {account.positions.map((pos, i) => {
+                            {sortPositions(account.positions, positionSort).map((pos, i) => {
                               const stock = stocks.find(s => s.id === pos.stock_id)
                               const badge = marketBadge(pos.market)
                               const isForeign = pos.market === 'HK' || pos.market === 'US'
@@ -1730,7 +1833,7 @@ export default function StocksPage() {
                               return (
                                 <tr
                                   key={pos.id}
-                                  draggable
+                                  draggable={!positionSort}
                                   onDragStart={(e) => {
                                     positionDragSnapshotRef.current = portfolioRaw ? JSON.parse(JSON.stringify(portfolioRaw)) : null
                                     setDraggingPositionId(pos.id)
@@ -1762,9 +1865,14 @@ export default function StocksPage() {
                                 >
                                   <td className="px-4 py-2.5">
                                     <span className={`text-[9px] px-1 py-0.5 rounded mr-1.5 ${badge.style}`}>{badge.label}</span>
-                                    <span className="font-mono text-[12px] font-semibold text-foreground">
+                                    <button
+                                      type="button"
+                                      className="font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
+                                      title={stockT('stocksPage.messages.tradeHistoryTitle')}
+                                      onClick={() => setHistoryStock({ symbol: pos.symbol, name: pos.name })}
+                                    >
                                       {pos.symbol}
-                                    </span>
+                                    </button>
                                     <button
                                       className="ml-1.5 text-[12px] text-muted-foreground hover:text-primary"
                                       onClick={() => openStockDetail(pos.symbol, pos.market, pos.name, true)}
@@ -1789,7 +1897,7 @@ export default function StocksPage() {
                                     })()}
                                   </td>
                                   <td title={quoteHint(pos)} className={`px-4 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
-                                    {pos.current_price != null ? <span>{formatQuotePrice(pos.current_price, pos.asset_type, pos.market)}{isForeign ? (pos.market === 'HK' ? ' HKD' : ' USD') : ''}</span> : '—'}
+                                    {hasQuotePrice(pos.current_price) ? <span>{formatQuotePrice(pos.current_price, pos.asset_type, pos.market)}{isForeign ? (pos.market === 'HK' ? ' HKD' : ' USD') : ''}</span> : '—'}
                                   </td>
                                   <td title={quoteHint(pos)} className={`px-4 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
                                     {pos.change_pct != null ? `${pos.change_pct >= 0 ? '+' : ''}${pos.change_pct.toFixed(2)}%` : '—'}
@@ -1890,7 +1998,7 @@ export default function StocksPage() {
 
                       {/* Mobile Cards */}
                       <div className="md:hidden divide-y divide-border/30">
-                        {account.positions.map(pos => {
+                        {sortPositions(account.positions, positionSort).map(pos => {
                           const stock = stocks.find(s => s.id === pos.stock_id)
                           const badge = marketBadge(pos.market)
                           const changeColor = marketSignTextClass(pos.change_pct)
@@ -1898,7 +2006,7 @@ export default function StocksPage() {
                           return (
                             <div
                               key={pos.id}
-                              draggable
+                              draggable={!positionSort}
                               onDragStart={(e) => {
                                 positionDragSnapshotRef.current = portfolioRaw ? JSON.parse(JSON.stringify(portfolioRaw)) : null
                                 setDraggingPositionId(pos.id)
@@ -1932,9 +2040,14 @@ export default function StocksPage() {
                               <div className="flex items-center justify-between gap-2 mb-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <span className={`shrink-0 text-[9px] px-1 py-0.5 rounded ${badge.style}`}>{badge.label}</span>
-                                  <span className="shrink-0 font-mono text-[12px] font-semibold text-foreground">
+                                  <button
+                                    type="button"
+                                    className="shrink-0 font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
+                                    title={stockT('stocksPage.messages.tradeHistoryTitle')}
+                                    onClick={() => setHistoryStock({ symbol: pos.symbol, name: pos.name })}
+                                  >
                                     {pos.symbol}
-                                  </span>
+                                  </button>
                                   <button
                                     className="text-[12px] text-muted-foreground hover:text-primary truncate"
                                     onClick={() => openStockDetail(pos.symbol, pos.market, pos.name, true)}
@@ -1949,7 +2062,7 @@ export default function StocksPage() {
                                   )}
                                 </div>
                                 <div title={quoteHint(pos)} className={`font-mono text-[13px] font-medium whitespace-nowrap shrink-0 ${changeColor}`}>
-                                  {pos.current_price != null ? formatQuotePrice(pos.current_price, pos.asset_type, pos.market) : '—'}
+                                  {hasQuotePrice(pos.current_price) ? formatQuotePrice(pos.current_price, pos.asset_type, pos.market) : '—'}
                                   <span className="text-[11px] ml-1">{pos.change_pct != null ? `${pos.change_pct >= 0 ? '+' : ''}${pos.change_pct.toFixed(2)}%` : '—'}</span>
                                 </div>
                               </div>
@@ -2183,7 +2296,7 @@ export default function StocksPage() {
                       </div>
                       <div className="text-right">
                         <div title={quoteHint(quote || {})} className={`font-mono text-[14px] font-bold leading-tight ${changeColor}`}>
-                          {quote?.current_price != null ? formatQuotePrice(quote.current_price, stock.asset_type, stock.market) : '--'}
+                          {hasQuotePrice(quote?.current_price) ? formatQuotePrice(quote!.current_price!, stock.asset_type, stock.market) : '--'}
                         </div>
                         <div className={`font-mono text-[11px] leading-tight ${changeColor}`}>
                           {quote?.change_pct != null ? `${quote.change_pct >= 0 ? '+' : ''}${quote.change_pct.toFixed(2)}%` : '--'}
@@ -2600,6 +2713,13 @@ export default function StocksPage() {
 
       <NewsDialog open={newsDialogOpen} onOpenChange={setNewsDialogOpen} symbol={newsDialogSymbol}
         onSymbolChange={setNewsDialogSymbol} loading={newsLoading} news={news} stocks={stocks} onLoad={loadNews} />
+
+      <StockTradeHistoryDialog
+        open={!!historyStock}
+        onOpenChange={o => { if (!o) setHistoryStock(null) }}
+        symbol={historyStock?.symbol ?? null}
+        name={historyStock?.name}
+      />
 
     </div>
   )
