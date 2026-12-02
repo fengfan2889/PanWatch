@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchAPI } from '@panwatch/api/client'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
@@ -54,7 +54,17 @@ type FlowRow = Tx & {
 /** 买卖配对关系，用来连线 */
 type Link = { buyKey: string; sellKey: string; pnl: number }
 
+type FlowLine = { d: string; color: string; buyKey: string; sellKey: string }
+
 type Kline = { date: string; close: number }
+
+type DilutedCost = {
+  diluted_cost: number | null
+  remaining_qty: number
+  buy_total: number
+  sell_total: number
+  cash_dividend: number
+}
 
 interface Props {
   open: boolean
@@ -166,8 +176,40 @@ function PriceChart({ points, markers }: {
   points: { date: string; value: number }[]
   markers: { date: string; direction: 'buy' | 'sell'; count: number }[]
 }) {
+  const { t } = useTranslation('configuration')
+  const tt = (key: string) => (t as unknown as (k: string) => string)(`stocksPage.messages.${key}`)
+
   const boxRef = useRef<HTMLDivElement | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
+  const dragRef = useRef<{ x: number; range: [number, number] } | null>(null)
   const [width, setWidth] = useState(560)
+  const [range, setRange] = useState<[number, number]>([0, 0])
+
+  const H = 168
+  const PAD_L = 34
+  const PAD_R = 10
+  const PAD_T = 12
+  const PAD_B = 20
+  const MIN_SPAN = 2
+  const n = points.length
+  const firstDate = points[0]?.date
+  const lastDate = points[n - 1]?.date
+
+  const clampRange = useCallback((start: number, end: number): [number, number] => {
+    if (n === 0) return [0, 0]
+    const maxStart = Math.max(0, n - MIN_SPAN)
+    let s = Math.max(0, Math.min(Math.round(start), maxStart))
+    let e = Math.max(s + MIN_SPAN - 1, Math.min(Math.round(end), n - 1))
+    if (e > n - 1) {
+      e = n - 1
+      s = Math.max(0, Math.min(s, e - (MIN_SPAN - 1)))
+    }
+    return [s, e]
+  }, [n])
+
+  useEffect(() => {
+    setRange([0, Math.max(0, n - 1)])
+  }, [n, firstDate, lastDate])
 
   useLayoutEffect(() => {
     const el = boxRef.current
@@ -179,15 +221,69 @@ function PriceChart({ points, markers }: {
     return () => ro.disconnect()
   }, [])
 
-  const H = 168
-  const PAD_L = 34
-  const PAD_R = 10
-  const PAD_T = 12
-  const PAD_B = 20
+  // 原生监听 wheel，确保可以 preventDefault，缩放时不再滚动页面
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el || n < 2) return
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault()
+      setRange(prev => {
+        const [s, e] = prev
+        const span = e - s
+        const rect = el.getBoundingClientRect()
+        const innerW = Math.max(1, rect.width - PAD_L - PAD_R)
+        const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left - PAD_L) / innerW))
+        const anchor = s + ratio * span
+        const factor = ev.deltaY > 0 ? 1.25 : 0.8
+        const nextSpan = Math.max(MIN_SPAN - 1, Math.min(n - 1, Math.round(span * factor)))
+        const ns = Math.round(anchor - ratio * nextSpan)
+        return clampRange(ns, ns + nextSpan)
+      })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [n, clampRange])
+
+  const zoomBy = (factor: number) => {
+    setRange(prev => {
+      const [s, e] = prev
+      const span = e - s
+      const mid = (s + e) / 2
+      const nextSpan = Math.max(MIN_SPAN - 1, Math.min(n - 1, Math.round(span * factor)))
+      return clampRange(Math.round(mid - nextSpan / 2), Math.round(mid + nextSpan / 2))
+    })
+  }
+
+  const reset = () => setRange([0, Math.max(0, n - 1)])
+
+  const onPointerDown = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    if (n < 2) return
+    dragRef.current = { x: ev.clientX, range }
+    ev.currentTarget.setPointerCapture(ev.pointerId)
+  }
+
+  const onPointerMove = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    const innerW = Math.max(10, width - PAD_L - PAD_R)
+    const span = drag.range[1] - drag.range[0]
+    const shift = Math.round(((ev.clientX - drag.x) / innerW) * span)
+    const ns = drag.range[0] - shift
+    setRange(clampRange(ns, ns + span))
+  }
+
+  const onPointerUp = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    dragRef.current = null
+    if (ev.currentTarget.hasPointerCapture(ev.pointerId)) {
+      ev.currentTarget.releasePointerCapture(ev.pointerId)
+    }
+  }
 
   const geom = useMemo(() => {
-    if (points.length < 2) return null
-    const values = points.map(p => p.value)
+    if (points.length < 2 || range[1] <= range[0]) return null
+    const [start, end] = range
+    const visible = points.slice(start, end + 1)
+    const values = visible.map(p => p.value)
     let min = Math.min(...values)
     let max = Math.max(...values)
     if (min === max) { min -= 1; max += 1 }
@@ -197,12 +293,14 @@ function PriceChart({ points, markers }: {
 
     const innerW = Math.max(10, width - PAD_L - PAD_R)
     const innerH = H - PAD_T - PAD_B
-    const x = (i: number) => PAD_L + (i / (points.length - 1)) * innerW
+    const x = (i: number) => PAD_L + ((i - start) / (end - start)) * innerW
     const y = (v: number) => PAD_T + ((max - v) / (max - min)) * innerH
 
-    const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(i).toFixed(2)} ${y(p.value).toFixed(2)}`).join(' ')
+    const path = visible
+      .map((p, j) => `${j === 0 ? 'M' : 'L'} ${x(start + j).toFixed(2)} ${y(p.value).toFixed(2)}`)
+      .join(' ')
 
-    // 日期 -> 下标，标记点吸附到最近的 K 线
+    // 日期 -> 全局下标，标记点吸附到最近的 K 线；只显示当前可见区间内的标记
     const idxOf = (date: string) => {
       let best = 0
       let bestDiff = Infinity
@@ -213,58 +311,81 @@ function PriceChart({ points, markers }: {
       return best
     }
 
-    const marks = markers.map(m => {
-      const i = idxOf(m.date)
-      return { ...m, cx: x(i), cy: y(points[i].value) }
-    })
+    const marks = markers
+      .map(m => {
+        const i = idxOf(m.date)
+        if (i < start || i > end) return null
+        return { ...m, cx: x(i), cy: y(points[i].value) }
+      })
+      .filter((m): m is NonNullable<typeof m> => m != null)
 
-    return { min, max, x, y, path, marks, innerW }
-  }, [points, markers, width])
-
-  if (!geom) {
-    return <div ref={boxRef} className="py-10 text-center text-[12px] text-muted-foreground">—</div>
-  }
+    return { min, max, x, y, path, marks, innerW, start, end }
+  }, [points, markers, width, range])
 
   return (
     <div ref={boxRef} className="w-full">
-      <svg width={width} height={H} className="overflow-visible">
-        {/* 网格线 */}
-        {[0, 0.5, 1].map(t => {
-          const yy = PAD_T + t * (H - PAD_T - PAD_B)
-          const val = geom.max - t * (geom.max - geom.min)
-          return (
-            <g key={t}>
-              <line x1={PAD_L} y1={yy} x2={width - PAD_R} y2={yy} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
-              <text x={PAD_L - 6} y={yy + 3} textAnchor="end" className="fill-muted-foreground text-[9px]">
-                {val.toFixed(2)}
+      <div className="mb-1 flex items-center justify-end gap-1">
+        <span className="mr-auto text-[9px] text-muted-foreground">
+          {geom ? `${geom.start + 1}-${geom.end + 1} / ${n}` : '0 / 0'}
+        </span>
+        <button type="button" onClick={() => zoomBy(0.6)} className="rounded border border-border/60 px-1.5 text-[11px] leading-4 hover:bg-muted" title={tt('tradeHistoryChartZoomIn')} aria-label={tt('tradeHistoryChartZoomIn')}>+</button>
+        <button type="button" onClick={() => zoomBy(1.6)} className="rounded border border-border/60 px-1.5 text-[11px] leading-4 hover:bg-muted" title={tt('tradeHistoryChartZoomOut')} aria-label={tt('tradeHistoryChartZoomOut')}>−</button>
+        <button type="button" onClick={reset} className="rounded border border-border/60 px-1.5 text-[11px] leading-4 hover:bg-muted" title={tt('tradeHistoryChartReset')} aria-label={tt('tradeHistoryChartReset')}>⟳</button>
+      </div>
+      {!geom ? (
+        <div className="py-10 text-center text-[12px] text-muted-foreground">—</div>
+      ) : (
+        <svg
+          ref={svgRef}
+          width={width}
+          height={H}
+          className="cursor-grab overflow-visible select-none active:cursor-grabbing"
+          style={{ touchAction: 'none' }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onDoubleClick={reset}
+        >
+          <title>{tt('tradeHistoryChartHint')}</title>
+          {/* 网格线 */}
+          {[0, 0.5, 1].map(t => {
+            const yy = PAD_T + t * (H - PAD_T - PAD_B)
+            const val = geom.max - t * (geom.max - geom.min)
+            return (
+              <g key={t}>
+                <line x1={PAD_L} y1={yy} x2={width - PAD_R} y2={yy} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
+                <text x={PAD_L - 6} y={yy + 3} textAnchor="end" className="fill-muted-foreground text-[9px]">
+                  {val.toFixed(2)}
+                </text>
+              </g>
+            )
+          })}
+
+          <path d={geom.path} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.4} strokeLinejoin="round" />
+
+          {/* 买卖点 */}
+          {geom.marks.map((m, i) => (
+            <g key={`${m.date}-${m.direction}-${i}`}>
+              <circle cx={m.cx} cy={m.cy} r={7.5} fill={m.direction === 'buy' ? MARK_BUY : MARK_SELL} />
+              <text x={m.cx} y={m.cy + 3.2} textAnchor="middle" className="fill-white text-[9px] font-semibold">
+                {m.direction === 'buy' ? 'B' : 'S'}
               </text>
+              {m.count > 1 && (
+                <text x={m.cx} y={m.cy - 11} textAnchor="middle" className="fill-muted-foreground text-[8px]">
+                  ×{m.count}
+                </text>
+              )}
             </g>
-          )
-        })}
+          ))}
 
-        <path d={geom.path} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.4} strokeLinejoin="round" />
-
-        {/* 买卖点 */}
-        {geom.marks.map((m, i) => (
-          <g key={`${m.date}-${m.direction}-${i}`}>
-            <circle cx={m.cx} cy={m.cy} r={7.5} fill={m.direction === 'buy' ? MARK_BUY : MARK_SELL} />
-            <text x={m.cx} y={m.cy + 3.2} textAnchor="middle" className="fill-white text-[9px] font-semibold">
-              {m.direction === 'buy' ? 'B' : 'S'}
-            </text>
-            {m.count > 1 && (
-              <text x={m.cx} y={m.cy - 11} textAnchor="middle" className="fill-muted-foreground text-[8px]">
-                ×{m.count}
-              </text>
-            )}
-          </g>
-        ))}
-
-        {/* 首尾日期 */}
-        <text x={PAD_L} y={H - 5} className="fill-muted-foreground text-[9px]">{dayOf(points[0].date)}</text>
-        <text x={width - PAD_R} y={H - 5} textAnchor="end" className="fill-muted-foreground text-[9px]">
-          {dayOf(points[points.length - 1].date)}
-        </text>
-      </svg>
+          {/* 可见区间首尾日期 */}
+          <text x={PAD_L} y={H - 5} className="fill-muted-foreground text-[9px]">{dayOf(points[geom.start].date)}</text>
+          <text x={width - PAD_R} y={H - 5} textAnchor="end" className="fill-muted-foreground text-[9px]">
+            {dayOf(points[geom.end].date)}
+          </text>
+        </svg>
+      )}
     </div>
   )
 }
@@ -280,9 +401,22 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
   const tt = (key: string, opts?: Record<string, unknown>) =>
     (t as unknown as (k: string, o?: Record<string, unknown>) => string)(`stocksPage.messages.${key}`, opts)
 
+  const formulaButton = (card: 'current' | 'total' | 'diluted') => (
+    <button
+      type="button"
+      onClick={() => setFormulaCard(prev => (prev === card ? null : card))}
+      className="ml-1 flex h-4 w-4 items-center justify-center rounded-full border border-border/70 text-[10px] leading-none text-muted-foreground hover:bg-muted hover:text-foreground"
+      title={tt('tradeHistoryFormulaHint')}
+      aria-label={tt('tradeHistoryFormulaHint')}
+    >
+      ?
+    </button>
+  )
+
   const [trades, setTrades] = useState<Trade[]>([])
   const [txs, setTxs] = useState<Tx[]>([])
   const [openPos, setOpenPos] = useState<OpenPosition | null>(null)
+  const [diluted, setDiluted] = useState<DilutedCost | null>(null)
   const [klines, setKlines] = useState<Kline[]>([])
   // 实时现价：拿不到就是 null，此时盈亏显示 --，不做任何估算
   const [quotePrice, setQuotePrice] = useState<number | null>(null)
@@ -292,8 +426,10 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
   const [priceEdited, setPriceEdited] = useState(false)
   const [method, setMethod] = useState<'fifo' | 'lifo'>('fifo')
   const [loading, setLoading] = useState(false)
-  const [lines, setLines] = useState<{ d: string; color: string }[]>([])
+  const [lines, setLines] = useState<FlowLine[]>([])
   const [svgHeight, setSvgHeight] = useState(0)
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [formulaCard, setFormulaCard] = useState<'current' | 'total' | 'diluted' | null>(null)
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
@@ -305,11 +441,13 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
     setTrades([])
     setTxs([])
     setOpenPos(null)
+    setDiluted(null)
     setKlines([])
     setQuotePrice(null)
     setQuoteDate(null)
     setPriceEdited(false)
     setPriceText('')
+    setSelectedKey(null)
 
     Promise.all([
       fetchAPI<{ trades: Trade[] }>('/live-trading/trades'),
@@ -318,8 +456,9 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
       fetchAPI<{ positions: OpenPosition[] }>('/live-trading/positions?status=open'),
       fetchAPI<{ accounts: { id: number; cost_method?: string }[] }>('/live-trading/accounts'),
       fetchAPI<{ current_price: number | null; quote_date?: string | null }>(`/quotes/${encodeURIComponent(symbol)}?market=CN`).catch(() => null),
+      fetchAPI<DilutedCost>(`/live-trading/diluted-cost?symbol=${encodeURIComponent(symbol)}`).catch(() => null),
     ])
-      .then(([tr, tx, ps, ac, qt]) => {
+      .then(([tr, tx, ps, ac, qt, di]) => {
         if (cancelled) return
         setTrades((tr?.trades || []).filter(x => x.stock_symbol === symbol))
         setTxs((tx?.transactions || []).map(x => ({
@@ -340,6 +479,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
         const px = qt?.current_price
         setQuotePrice(typeof px === 'number' && Number.isFinite(px) && px > 0 ? px : null)
         setQuoteDate(qt?.quote_date ? String(qt.quote_date).slice(0, 10) : null)
+        setDiluted(di)
       })
       .catch(() => {
         if (!cancelled) { setTrades([]); setTxs([]) }
@@ -401,18 +541,39 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
 
   const flow = useMemo(() => matchFlow(source, method), [source, method])
 
-  /** 历史流水：倒序，同一天买入在前卖出在后 */
+  /**
+   * 历史流水按时间倒序显示；同一天内也按流水号倒序。
+   * 只影响展示顺序，配对仍按流水号正序（标准 LIFO/FIFO）计算。
+   */
   const orderedRows = useMemo(() => {
     return [...flow.rows].sort((a, b) => {
-      if (a.date === b.date) {
-        const dirDiff = (a.direction === 'buy' ? 0 : 1) - (b.direction === 'buy' ? 0 : 1)
-        return dirDiff || a.seq - b.seq
-      }
-      return a.date < b.date ? 1 : -1
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1
+      return b.seq - a.seq
     })
   }, [flow.rows])
 
   const openRows = useMemo(() => orderedRows.filter(r => r.open), [orderedRows])
+
+  /** 选中一行时，连带高亮它的配对行（含同一笔卖出吃掉的多个买入批次） */
+  const highlightKeys = useMemo(() => {
+    const keys = new Set<string>()
+    if (!selectedKey) return keys
+    keys.add(selectedKey)
+    for (const link of flow.links) {
+      if (link.sellKey === selectedKey) {
+        keys.add(link.buyKey)
+      } else if (link.buyKey === selectedKey) {
+        keys.add(link.sellKey)
+        // 同一笔卖出若拆到多个批次，兄弟批次也一起高亮
+        for (const sibling of flow.links) {
+          if (sibling.sellKey === link.sellKey) keys.add(sibling.buyKey)
+        }
+      }
+    }
+    return keys
+  }, [selectedKey, flow.links])
+
+  const rowByKey = useMemo(() => new Map(flow.rows.map(r => [r.key, r])), [flow.rows])
 
   /**
    * 现价 = 实时行情 和 日K最后一根 里日期更新的那个。
@@ -447,6 +608,32 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
     const n = Number(raw)
     return Number.isFinite(n) && n > 0 ? n : null
   })()
+
+  /** 摊薄成本口径：持仓中按「持仓盈亏 + 净分红」；已清仓则直接按现金收支算累计盈亏 */
+  const dilutedStats = useMemo(() => {
+    if (!diluted) return null
+    const qty = diluted.remaining_qty
+    const dividend = diluted.cash_dividend
+    if (qty <= 0) {
+      // 已清仓：没有剩余股数，摊薄成本不适用；累计盈亏仍可算
+      return {
+        closed: true,
+        costNoDiv: null as number | null,
+        costTotalNoDiv: null as number | null,
+        marketValue: null as number | null,
+        holdingPnl: null as number | null,
+        total: diluted.sell_total + dividend - diluted.buy_total,
+      }
+    }
+    if (currentPrice == null) return null
+    // 摊薄成本已扣过分红，反推不含分红的成本价：(买入 − 卖出) / 股数
+    const costNoDiv = (diluted.diluted_cost ?? 0) + dividend / qty
+    const costTotalNoDiv = costNoDiv * qty
+    const marketValue = currentPrice * qty
+    const holdingPnl = marketValue - costTotalNoDiv
+    const total = holdingPnl + dividend
+    return { closed: false, costNoDiv, costTotalNoDiv, marketValue, holdingPnl, total }
+  }, [diluted, currentPrice])
 
   /** 顶部统计 */
   const stats = useMemo(() => {
@@ -540,14 +727,17 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
         if (el) yOf.set(key, { top: el.offsetTop, h: el.offsetHeight })
       })
 
-      const spans: { y1: number; y2: number; pnl: number }[] = []
+      const spans: { y1: number; y2: number; pnl: number; buyKey: string; sellKey: string }[] = []
       for (const l of flow.links) {
         const b = yOf.get(l.buyKey)
         const s = yOf.get(l.sellKey)
         if (!b || !s) continue
         const y1 = b.top + b.h / 2
         const y2 = s.top + s.h / 2
-        spans.push({ y1: Math.min(y1, y2), y2: Math.max(y1, y2), pnl: l.pnl })
+        spans.push({
+          y1: Math.min(y1, y2), y2: Math.max(y1, y2), pnl: l.pnl,
+          buyKey: l.buyKey, sellKey: l.sellKey,
+        })
       }
 
       const withDepth = spans.map(sp => {
@@ -561,7 +751,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
         return { ...sp, depth }
       })
 
-      const next: { d: string; color: string }[] = []
+      const next: FlowLine[] = []
       const byDepth = new Map<number, typeof withDepth>()
       for (const item of withDepth) {
         const arr = byDepth.get(item.depth) || []
@@ -585,6 +775,8 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
           next.push({
             d: `M ${DOT_X} ${sp.y1} H ${x} V ${sp.y2} H ${DOT_X}`,
             color: sp.pnl >= 0 ? '#e11d48' : '#059669',   // A股习惯：红涨绿跌
+            buyKey: sp.buyKey,
+            sellKey: sp.sellKey,
           })
         }
       }
@@ -612,6 +804,15 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
   /** 渲染一行流水；refKey 要唯一，因为持仓行会渲染两次（置顶区块 + 原位置） */
   const renderRow = (row: FlowRow, refKey: string) => {
     const amount = row.amount
+    const isSelected = selectedKey === row.key
+    const isPaired = highlightKeys.has(row.key)
+    const pairedKeys = [
+      ...flow.links.filter(l => l.sellKey === row.key).map(l => l.buyKey),
+      ...flow.links.filter(l => l.buyKey === row.key).map(l => l.sellKey),
+    ]
+    const pairedDates = pairedKeys
+      .map(k => dayOf(rowByKey.get(k)?.date))
+      .filter(d => d && d !== '-')
     return (
       <div
         key={refKey}
@@ -619,7 +820,11 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
           if (el) rowRefs.current.set(refKey, el)
           else rowRefs.current.delete(refKey)
         }}
-        className="relative flex items-center gap-3 rounded-md py-[7px] pr-2 hover:bg-accent/30"
+        onClick={() => setSelectedKey(isSelected ? null : row.key)}
+        title={pairedDates.length ? `${tt('tradeHistoryPairWith')}：${pairedDates.join('、')}` : tt('tradeHistoryClickHighlight')}
+        className={`relative flex cursor-pointer items-center gap-3 rounded-md py-[7px] pr-2 transition-colors hover:bg-accent/30 ${
+          isSelected ? 'bg-primary/15 ring-1 ring-primary/40' : isPaired ? 'bg-primary/[0.07]' : ''
+        }`}
         style={{ paddingLeft: RAIL_W + 8 }}
       >
         <span
@@ -688,11 +893,23 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
           ) : (
             <>
               {/* ---------- 顶部：按现价算的盈亏 ---------- */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-3">
                 <div className="rounded-md border border-border/60 p-2">
-                  <div className="text-[10px] text-muted-foreground">{tt('tradeHistoryPnl')}</div>
+                  <div className="flex items-center">
+                    <span className="text-[10px] text-muted-foreground">{tt('tradeHistoryPnl')}</span>
+                    {formulaButton('total')}
+                  </div>
                   <div className={`mt-0.5 font-mono text-[15px] font-semibold ${marketSignTextClass(stats.total)}`}>
                     {stats.total == null ? '--' : `${stats.total >= 0 ? '+' : ''}${fmt(stats.total)}`}
+                  </div>
+                </div>
+                <div className="rounded-md border border-border/60 p-2">
+                  <div className="flex items-center">
+                    <span className="text-[10px] text-muted-foreground">{tt('tradeHistoryStatCurrentPnl')}</span>
+                    {formulaButton('current')}
+                  </div>
+                  <div className={`mt-0.5 font-mono text-[15px] font-semibold ${marketSignTextClass(stats.unrealized)}`}>
+                    {stats.unrealized == null ? '--' : `${stats.unrealized >= 0 ? '+' : ''}${fmt(stats.unrealized)}`}
                   </div>
                 </div>
                 <div className="rounded-md border border-border/60 p-2">
@@ -710,6 +927,134 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
                   <div className="mt-0.5 font-mono text-[15px] font-semibold">{stats.holdDays}</div>
                 </div>
               </div>
+
+              {formulaCard && (
+                <div className="mb-3 rounded-md border border-border/60 bg-muted/30 p-2 text-[11px] leading-relaxed">
+                  {formulaCard === 'current' ? (
+                    <>
+                      <div className="mb-1 font-semibold text-foreground">{tt('tradeHistoryFormulaCurrentTitle')}</div>
+                      <div className="font-mono">
+                        {tt('tradeHistoryFormulaCurrent', {
+                          method: method.toUpperCase(),
+                          price: currentPrice == null ? '--' : fmt(currentPrice, 4),
+                          cost: fmt(flow.openCost, 4),
+                          qty: flow.openQty,
+                          value: fmt(stats.unrealized),
+                        })}
+                      </div>
+                      <div className="mt-1 text-muted-foreground">{tt('tradeHistoryFormulaCurrentNote')}</div>
+                    </>
+                  ) : formulaCard === 'diluted' ? (
+                    <>
+                      <div className="mb-1 font-semibold text-foreground">{tt('tradeHistoryFormulaDilutedTitle')}</div>
+                      {dilutedStats?.closed ? (
+                        <>
+                          <div className="font-mono">
+                            {tt('tradeHistoryFormulaDilutedClosed', {
+                              sell: fmt(diluted?.sell_total, 2),
+                              dividend: fmt(diluted?.cash_dividend, 2),
+                              buy: fmt(diluted?.buy_total, 2),
+                              value: fmt(dilutedStats?.total),
+                            })}
+                          </div>
+                          <div className="mt-1 text-muted-foreground">{tt('tradeHistoryFormulaDilutedClosedNote')}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="font-mono">
+                            {tt('tradeHistoryFormulaDilutedCost', {
+                              buy: fmt(diluted?.buy_total, 2),
+                              sell: fmt(diluted?.sell_total, 2),
+                              qty: diluted?.remaining_qty ?? 0,
+                              value: fmt(dilutedStats?.costNoDiv, 4),
+                            })}
+                          </div>
+                          <div className="font-mono">
+                            {tt('tradeHistoryFormulaDilutedHolding', {
+                              cost: fmt(dilutedStats?.costNoDiv, 4),
+                              qty: diluted?.remaining_qty ?? 0,
+                              costTotal: fmt(dilutedStats?.costTotalNoDiv, 2),
+                              price: currentPrice == null ? '--' : fmt(currentPrice, 4),
+                              market: fmt(dilutedStats?.marketValue, 2),
+                              value: fmt(dilutedStats?.holdingPnl),
+                            })}
+                          </div>
+                          <div className="font-mono">
+                            {tt('tradeHistoryFormulaDilutedTotal', {
+                              holding: fmt(dilutedStats?.holdingPnl),
+                              dividend: fmt(diluted?.cash_dividend, 2),
+                              value: fmt(dilutedStats?.total),
+                            })}
+                          </div>
+                          <div className="mt-1 text-muted-foreground">{tt('tradeHistoryFormulaDilutedNote')}</div>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="mb-1 font-semibold text-foreground">{tt('tradeHistoryFormulaTotalTitle')}</div>
+                      <div className="font-mono">
+                        {tt('tradeHistoryFormulaRealized', {
+                          parts: flow.rows
+                            .filter(r => r.direction === 'sell' && r.pnl != null)
+                            .map(r => `${r.pnl! >= 0 ? '+' : ''}${fmt(r.pnl, 4)}`)
+                            .join(' ') || '0.0000',
+                          total: fmt(stats.realized, 4),
+                        })}
+                      </div>
+                      <div className="font-mono">
+                        {tt('tradeHistoryFormulaTotal', {
+                          realized: fmt(stats.realized, 4),
+                          current: fmt(stats.unrealized),
+                          value: fmt(stats.total),
+                        })}
+                      </div>
+                      <div className="mt-1 text-muted-foreground">{tt('tradeHistoryFormulaTotalNote')}</div>
+                    </>
+                  )}
+                  <div className="mt-1 text-muted-foreground">{tt('tradeHistoryFormulaNoPrice')}</div>
+                </div>
+              )}
+
+              {/* ---------- 券商摊薄成本口径（含分红/税） ---------- */}
+              {diluted && (
+                <div className="mb-3 rounded-md border border-border/60 bg-muted/30 p-2">
+                  <div className="mb-1.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+                    <span className="font-semibold text-foreground">{tt('tradeHistoryDilutedTitle')}</span>
+                    {formulaButton('diluted')}
+                    {dilutedStats?.closed && (
+                      <span className="rounded border border-border/60 px-1 py-0.5">{tt('tradeHistoryDilutedClosed')}</span>
+                    )}
+                    <span>{tt('tradeHistoryDilutedDesc')}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">{tt('tradeHistoryDilutedCostNoDiv')}</div>
+                      <div className="font-mono text-[13px] font-semibold">{dilutedStats?.closed ? '--' : fmt(dilutedStats?.costNoDiv, 4)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">{tt('tradeHistoryDilutedCost')}</div>
+                      <div className="font-mono text-[13px] font-semibold">
+                        {dilutedStats?.closed ? '--' : diluted.diluted_cost == null ? '--' : fmt(diluted.diluted_cost, 4)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">{tt('tradeHistoryDilutedHoldingPnl')}</div>
+                      <div className={`font-mono text-[13px] font-semibold ${marketSignTextClass(dilutedStats?.holdingPnl ?? null)}`}>
+                        {dilutedStats?.holdingPnl == null
+                          ? '--'
+                          : `${dilutedStats.holdingPnl >= 0 ? '+' : ''}${fmt(dilutedStats.holdingPnl)}`}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">{tt('tradeHistoryDilutedTotalPnl')}</div>
+                      <div className={`font-mono text-[13px] font-semibold ${marketSignTextClass(dilutedStats?.total ?? null)}`}>
+                        {dilutedStats == null ? '--' : `${dilutedStats.total >= 0 ? '+' : ''}${fmt(dilutedStats.total)}`}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* ---------- 买入 / 卖出 汇总 ---------- */}
               <div className="grid grid-cols-2 gap-2 mb-3">
@@ -789,17 +1134,20 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
                   height={svgHeight || 0}
                   aria-hidden="true"
                 >
-                  {lines.map((l, i) => (
-                    <path
-                      key={i}
-                      d={l.d}
-                      fill="none"
-                      stroke={l.color}
-                      strokeOpacity={0.45}
-                      strokeWidth={1.5}
-                      strokeLinejoin="round"
-                    />
-                  ))}
+                  {lines.map((l, i) => {
+                    const active = highlightKeys.has(l.buyKey) && highlightKeys.has(l.sellKey)
+                    return (
+                      <path
+                        key={i}
+                        d={l.d}
+                        fill="none"
+                        stroke={l.color}
+                        strokeOpacity={highlightKeys.size === 0 ? 0.45 : active ? 0.95 : 0.12}
+                        strokeWidth={active ? 2.4 : 1.5}
+                        strokeLinejoin="round"
+                      />
+                    )
+                  })}
                 </svg>
 
                 <div>
@@ -815,6 +1163,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
                       {openRows.map(r => renderRow(r, `${OPEN_TOP_REF}-${r.key}`))}
                       <div className="flex items-center gap-2 pb-1 pt-2" style={{ paddingLeft: RAIL_W + 8 }}>
                         <span className="text-[11px] font-semibold text-muted-foreground">{tt('tradeHistorySectionFlow')}</span>
+                        <span className="text-[10px] text-muted-foreground/70">{tt('tradeHistoryClickHint')}</span>
                         <div className="h-px flex-1 bg-border/60" />
                       </div>
                     </>

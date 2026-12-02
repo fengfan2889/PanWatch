@@ -395,6 +395,75 @@ def list_transactions(
     }
 
 
+@router.get("/diluted-cost")
+def diluted_cost(symbol: str, db: Session = Depends(get_db)):
+    """
+    券商摊薄成本口径：从原始券商流水（含分红/红利税）算剩余持仓的摊薄成本。
+
+    摊薄成本 =（买入支出 − 卖出净收入 − 现金分红净额）÷ 剩余股数
+    与 FIFO/LIFO 的逐笔配对口径并列，不参与配对引擎。
+    """
+    import os
+    from pathlib import Path
+
+    import pandas as pd
+
+    ledger = os.getenv(
+        "BROKER_LEDGER_PATH",
+        r"F:\jyw\study\python\cms_flow_export\data\交易流水_合并.xlsx",
+    )
+    if not Path(ledger).is_file():
+        raise HTTPException(status_code=404, detail=f"原始流水不存在: {ledger}")
+
+    buy_types = ("证券买入", "市值申购中签", "新股入账", "红股入账", "配股入账")
+    sell_types = ("证券卖出",)
+    cash_types = ("股息入账", "股息红利税补缴")
+
+    df = pd.read_excel(ledger, sheet_name="明细", dtype=str)
+    sub = df[df["证券代码"].astype(str).str.strip() == symbol]
+
+    def money(raw) -> float:
+        try:
+            return float(str(raw).replace(",", "") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def quantity(raw) -> int:
+        try:
+            return abs(int(float(str(raw).replace(",", "") or 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    buy_total = 0.0
+    sell_total = 0.0
+    cash_dividend = 0.0
+    buy_qty = 0
+    sell_qty = 0
+    for _, row in sub.iterrows():
+        kind = str(row.get("业务名称") or "").strip()
+        amount = money(row.get("发生金额"))
+        qty = quantity(row.get("成交数量"))
+        if kind in buy_types:
+            buy_total += abs(amount)
+            buy_qty += qty
+        elif kind in sell_types:
+            sell_total += abs(amount)
+            sell_qty += qty
+        elif kind in cash_types:
+            cash_dividend += amount
+
+    remaining_qty = buy_qty - sell_qty
+    diluted = (buy_total - sell_total - cash_dividend) / remaining_qty if remaining_qty > 0 else None
+    return {
+        "stock_symbol": symbol,
+        "buy_total": round(buy_total, 2),
+        "sell_total": round(sell_total, 2),
+        "cash_dividend": round(cash_dividend, 2),
+        "remaining_qty": remaining_qty,
+        "diluted_cost": round(diluted, 4) if diluted is not None else None,
+    }
+
+
 # ---------- Alerts ----------
 
 @router.get("/alerts")
