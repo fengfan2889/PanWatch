@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { fetchAPI } from '@panwatch/api/client'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
 import { marketSignTextClass } from '@/lib/market-colors'
+import { calcFees, feePartsTotal } from '@/lib/trade-fees'
 
 /** 已平仓交易（FIFO/LIFO 配对结果），用于兜底和顶部汇总 */
 type Trade = {
@@ -32,6 +33,17 @@ type OpenPosition = {
   opened_at: string
 }
 
+/** 费用分项（后端 fee_detail；历史数据没回填时全为 0） */
+type FeeDetail = {
+  stamp_duty?: number
+  commission?: number
+  handling_fee?: number
+  regulatory_fee?: number
+  settlement_fee?: number
+  transfer_fee?: number
+  other_fee?: number
+}
+
 /** 一笔原始成交（买入或卖出） */
 type Tx = {
   key: string
@@ -42,6 +54,7 @@ type Tx = {
   qty: number
   amount: number          // 券商流水的实际收付金额：买入含费用、卖出已扣费用
   fees: number
+  feeDetail?: FeeDetail | null
 }
 
 /** 流水表里的一行 */
@@ -49,6 +62,7 @@ type FlowRow = Tx & {
   pnl?: number
   pnlPct?: number
   open: boolean        // 买入且还没被卖出消耗 = 当前持仓的一部分
+  remaining?: number   // 该买入批次还没卖掉的股数（仅 open 行有值）
 }
 
 /** 买卖配对关系，用来连线 */
@@ -80,12 +94,31 @@ const fmt = (v: number | null | undefined, digits = 2) =>
 
 const dayOf = (s: string | null | undefined) => (s ? s.slice(0, 10) : '-')
 
+/** 成交时间：券商流水只有日期时（00:00）不显示时分，避免凭空多一个 00:00 */
+const timeOf = (s: string | null | undefined) => {
+  if (!s) return '-'
+  const day = s.slice(0, 10)
+  const time = s.slice(11, 16)
+  return time && time !== '00:00' ? `${day} ${time}` : day
+}
+
 const OPEN_TOP_REF = 'open-top'   // 置顶那份持仓区块的 ref 前缀
 const RAIL_W = 26                 // 左侧连线轨道宽度
 const DOT_X = 15                  // 圆点横坐标
 
 const MARK_BUY = '#e11d48'        // 买：红
 const MARK_SELL = '#2563eb'       // 卖：蓝
+
+/** 费用分项展示顺序（与券商流水列顺序一致）+ 对应文案 key */
+const FEE_ORDER: [keyof FeeDetail, string][] = [
+  ['stamp_duty', 'feeStampDuty'],
+  ['commission', 'feeCommission'],
+  ['handling_fee', 'feeHandlingFee'],
+  ['regulatory_fee', 'feeRegulatoryFee'],
+  ['settlement_fee', 'feeSettlementFee'],
+  ['transfer_fee', 'feeTransferFee'],
+  ['other_fee', 'feeOtherFee'],
+]
 
 /**
  * 用原始流水做 FIFO / LIFO 配对。
@@ -153,7 +186,8 @@ const matchFlow = (txs: Tx[], method: 'fifo' | 'lifo') => {
   for (const lot of lots) {
     if (lot.remaining <= 0) continue
     const row = rows.find(r => r.key === lot.key)
-    if (row) row.open = true
+    // 记下剩余股数：这批可能已被卖掉一部分，按现价估算卖出盈亏必须用剩余量
+    if (row) { row.open = true; row.remaining = lot.remaining }
   }
 
   // 剩余持仓成本按剩下的批次算——必须和已实现盈亏同一口径，
@@ -280,8 +314,13 @@ function PriceChart({ points, markers }: {
   }
 
   const geom = useMemo(() => {
-    if (points.length < 2 || range[1] <= range[0]) return null
-    const [start, end] = range
+    const total = points.length
+    if (total < 2) return null
+    // 流水变化会触发 K 线重新加载，points 长度可能先变短，而 range 还是旧值。
+    // 这里必须先把区间夹到当前数据范围内，否则 points[start/end] 会是 undefined。
+    const start = Math.max(0, Math.min(range[0], total - 1))
+    const end = Math.max(start, Math.min(range[1], total - 1))
+    if (end <= start) return null
     const visible = points.slice(start, end + 1)
     const values = visible.map(p => p.value)
     let min = Math.min(...values)
@@ -380,11 +419,140 @@ function PriceChart({ points, markers }: {
           ))}
 
           {/* 可见区间首尾日期 */}
-          <text x={PAD_L} y={H - 5} className="fill-muted-foreground text-[9px]">{dayOf(points[geom.start].date)}</text>
+          <text x={PAD_L} y={H - 5} className="fill-muted-foreground text-[9px]">{dayOf(points[geom.start]?.date)}</text>
           <text x={width - PAD_R} y={H - 5} textAnchor="end" className="fill-muted-foreground text-[9px]">
-            {dayOf(points[geom.end].date)}
+            {dayOf(points[geom.end]?.date)}
           </text>
         </svg>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 按现价估算「现在把这批卖掉」能赚多少。
+ *
+ * 成本用这一批自己的买入价 + 买入手续费摊销（和已实现盈亏同一口径），
+ * 卖出手续费按现价成交额重新算一遍——所以这个数是真正落袋的钱，
+ * 不是简单的浮盈（浮盈没扣卖出费用）。
+ */
+const estimateSellPnl = (row: FlowRow, currentPrice: number) => {
+  const qty = row.remaining ?? row.qty
+  if (!(qty > 0) || !(currentPrice > 0)) return null
+  const lotCost = row.price + (row.qty ? row.fees / row.qty : 0)
+  const turnover = currentPrice * qty
+  const sellFees = feePartsTotal(calcFees(turnover, 'sell'))
+  const pnl = Math.round(((currentPrice - lotCost) * qty - sellFees) * 10000) / 10000
+  const costBase = lotCost * qty
+  return {
+    qty,
+    sellFees,
+    pnl,
+    pnlPct: costBase ? (pnl / costBase) * 100 : 0,
+  }
+}
+
+/**
+ * 选中一笔流水后展开的详情。
+ *
+ * 券商流水里的费用本来就是分项给的（印花税/佣金/经手费/证管费/结算费/过户费/其他），
+ * 这里逐项列出来再给「费用合计」；老数据只存过合计的，只显示合计并标注未记录分项，
+ * 不按费率反推——反推出来的数字看着像真的，其实和券商对不上。
+ */
+function TxDetailCard({ row, paired }: { row: FlowRow; paired: FlowRow[] }) {
+  const { t } = useTranslation('configuration')
+  const tt = (key: string, opts?: Record<string, unknown>) =>
+    (t as unknown as (k: string, o?: Record<string, unknown>) => string)(`stocksPage.messages.${key}`, opts)
+
+  const turnover = row.price * row.qty
+  const feeParts = FEE_ORDER
+    .map(([key, labelKey]) => ({ key, label: tt(labelKey), value: Number(row.feeDetail?.[key] ?? 0) }))
+    .filter(p => Number.isFinite(p.value) && p.value > 0)
+  const hasBreakdown = feeParts.length > 0
+
+  const cell = (label: string, value: ReactNode) => (
+    <div className="flex items-baseline gap-1.5">
+      <span className="shrink-0 text-[10px] text-muted-foreground">{label}</span>
+      <span className="font-mono text-[12px] text-foreground">{value}</span>
+    </div>
+  )
+
+  return (
+    <div
+      className="mb-1 rounded-md border border-primary/25 bg-primary/[0.04] p-2.5"
+      style={{ marginLeft: RAIL_W + 8 }}
+    >
+      <div className="mb-1.5 flex items-center gap-2">
+        <span className="text-[11px] font-semibold text-foreground">{tt('tradeHistoryDetailTitle')}</span>
+        <span className="text-[10px] text-muted-foreground">
+          {row.direction === 'buy' ? tt('tradeHistoryBuy') : tt('tradeHistorySell')}
+        </span>
+        <div className="h-px flex-1 bg-border/60" />
+      </div>
+
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-4">
+        {cell(tt('tradeHistoryDetailDate'), timeOf(row.date))}
+        {cell(tt('tradeHistoryDetailPrice'), fmt(row.price, 4))}
+        {cell(tt('tradeHistoryDetailQty'), `${row.qty}`)}
+        {cell(tt('tradeHistoryDetailTurnover'), fmt(turnover))}
+      </div>
+
+      <div className="mt-2 border-t border-border/50 pt-1.5">
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          <span className="text-[10px] font-semibold text-muted-foreground">{tt('tradeHistoryDetailFeeTitle')}</span>
+          {!hasBreakdown && row.fees > 0 && (
+            <span className="text-[10px] text-amber-600">{tt('tradeHistoryDetailFeeMissing')}</span>
+          )}
+        </div>
+
+        {hasBreakdown && (
+          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 md:grid-cols-4">
+            {feeParts.map(p => (
+              <div key={p.key} className="flex items-baseline justify-between gap-2 text-[11px]">
+                <span className="text-muted-foreground">{p.label}</span>
+                <span className="font-mono">{fmt(p.value)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-5 gap-y-1 border-t border-dashed border-border/60 pt-1">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[11px] font-semibold text-foreground">{tt('tradeHistoryDetailFeeTotal')}</span>
+            <span className="font-mono text-[13px] font-semibold text-foreground">{fmt(row.fees)}</span>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[10px] text-muted-foreground">{tt('tradeHistoryDetailNet')}</span>
+            <span className="font-mono text-[12px] text-foreground">
+              {row.direction === 'buy' ? '-' : '+'}{fmt(row.amount)}
+            </span>
+          </div>
+          {row.pnl != null && (
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[10px] text-muted-foreground">{tt('tradeHistoryDetailPnl')}</span>
+              <span className={`font-mono text-[12px] font-semibold ${marketSignTextClass(row.pnl)}`}>
+                {row.pnl >= 0 ? '+' : ''}{fmt(row.pnl)}
+                <span className="ml-1 text-[10px] font-normal">
+                  {(row.pnlPct ?? 0) >= 0 ? '+' : ''}{fmt(row.pnlPct)}%
+                </span>
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {paired.length > 0 && (
+        <div className="mt-1.5 border-t border-border/50 pt-1.5">
+          <div className="mb-0.5 text-[10px] font-semibold text-muted-foreground">{tt('tradeHistoryDetailPaired')}</div>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+            {paired.map(p => (
+              <span key={p.key} className="text-[11px] text-muted-foreground">
+                {dayOf(p.date)} · {p.direction === 'buy' ? tt('tradeHistoryBuy') : tt('tradeHistorySell')}
+                {' '}{fmt(p.price, 4)} × {p.qty}
+              </span>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   )
@@ -451,7 +619,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
 
     Promise.all([
       fetchAPI<{ trades: Trade[] }>('/live-trading/trades'),
-      fetchAPI<{ transactions: { id: number; trade_date: string; direction: string; price: number; quantity: number; amount: number; fees: number; stock_symbol: string }[] }>(
+      fetchAPI<{ transactions: { id: number; trade_date: string; direction: string; price: number; quantity: number; amount: number; fees: number; fee_detail?: FeeDetail | null; stock_symbol: string }[] }>(
         `/live-trading/transactions?symbol=${encodeURIComponent(symbol)}`),
       fetchAPI<{ positions: OpenPosition[] }>('/live-trading/positions?status=open'),
       fetchAPI<{ accounts: { id: number; cost_method?: string }[] }>('/live-trading/accounts'),
@@ -472,6 +640,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
             ? x.amount
             : x.price * x.quantity,
           fees: x.fees,
+          feeDetail: x.fee_detail ?? null,
         })))
         setOpenPos((ps?.positions || []).find(p => p.stock_symbol === symbol) || null)
         const m = (ac?.accounts || [])[0]?.cost_method
@@ -504,8 +673,10 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
         if (cancelled) return
         // 数据源顺序不固定（有的最新在前），统一按日期升序，
         // 否则「最后一根K线」会取成最老的那天，现价就错了
+        // 数据源偶尔把 close 返回成字符串；统一转成 number，否则下面的 toFixed 会抛错
         const bars = (d?.klines || [])
-          .filter(k => k && k.close != null && k.date)
+          .map(k => ({ ...k, date: String(k?.date || ''), close: Number(k?.close) }))
+          .filter(k => k.date && Number.isFinite(k.close) && k.close > 0)
           .slice()
           .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
         setKlines(bars)
@@ -598,7 +769,8 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
   // 行情/K线到达后回填输入框；用户手动改过就不再覆盖
   useEffect(() => {
     if (priceEdited) return
-    setPriceText(priceInfo?.price != null ? priceInfo.price.toFixed(4) : '')
+    const px = Number(priceInfo?.price)
+    setPriceText(Number.isFinite(px) && px > 0 ? px.toFixed(4) : '')
   }, [priceInfo, priceEdited])
 
   /** 输入框里的值就是现价；清空或非法则视为拿不到现价 */
@@ -801,68 +973,97 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
     return <Badge variant="outline" className="whitespace-nowrap text-[10px] border-amber-500/40 text-amber-600">{tt('tradeHistorySell')}</Badge>
   }
 
-  /** 渲染一行流水；refKey 要唯一，因为持仓行会渲染两次（置顶区块 + 原位置） */
-  const renderRow = (row: FlowRow, refKey: string) => {
+  /**
+   * 渲染一行流水；refKey 要唯一，因为持仓行会渲染两次（置顶区块 + 原位置）。
+   * withDetail：只有原位置那份展开详情，否则同一笔会在置顶区和列表里各展开一次。
+   * withEstimate：按现价估算的卖出盈亏只在「当前持仓」区块显示，
+   *               历史流水里保持原样，不重复出现。
+   */
+  const renderRow = (row: FlowRow, refKey: string, withDetail = false, withEstimate = false) => {
     const amount = row.amount
     const isSelected = selectedKey === row.key
     const isPaired = highlightKeys.has(row.key)
-    const pairedKeys = [
-      ...flow.links.filter(l => l.sellKey === row.key).map(l => l.buyKey),
-      ...flow.links.filter(l => l.buyKey === row.key).map(l => l.sellKey),
-    ]
-    const pairedDates = pairedKeys
-      .map(k => dayOf(rowByKey.get(k)?.date))
-      .filter(d => d && d !== '-')
+    const pairedRows = [
+      ...flow.links.filter(l => l.sellKey === row.key).map(l => rowByKey.get(l.buyKey)),
+      ...flow.links.filter(l => l.buyKey === row.key).map(l => rowByKey.get(l.sellKey)),
+    ].filter((r): r is FlowRow => r != null)
+
     return (
-      <div
-        key={refKey}
-        ref={el => {
-          if (el) rowRefs.current.set(refKey, el)
-          else rowRefs.current.delete(refKey)
-        }}
-        onClick={() => setSelectedKey(isSelected ? null : row.key)}
-        title={pairedDates.length ? `${tt('tradeHistoryPairWith')}：${pairedDates.join('、')}` : tt('tradeHistoryClickHighlight')}
-        className={`relative flex cursor-pointer items-center gap-3 rounded-md py-[7px] pr-2 transition-colors hover:bg-accent/30 ${
-          isSelected ? 'bg-primary/15 ring-1 ring-primary/40' : isPaired ? 'bg-primary/[0.07]' : ''
-        }`}
-        style={{ paddingLeft: RAIL_W + 8 }}
-      >
-        <span
-          className="pointer-events-none absolute"
-          style={{
-            left: DOT_X - 3,
-            top: '50%',
-            marginTop: -3,
-            width: 6,
-            height: 6,
-            borderRadius: 9999,
-            background: row.direction === 'buy' ? (row.open ? '#7c3aed' : '#0284c7') : '#d97706',
+      <div key={refKey}>
+        <div
+          ref={el => {
+            if (el) rowRefs.current.set(refKey, el)
+            else rowRefs.current.delete(refKey)
           }}
-        />
+          onClick={() => setSelectedKey(isSelected ? null : row.key)}
+          className={`relative flex cursor-pointer items-center gap-3 rounded-md py-[7px] pr-2 transition-colors hover:bg-accent/30 ${
+            isSelected ? 'bg-primary/15 ring-1 ring-primary/40' : isPaired ? 'bg-primary/[0.07]' : ''
+          }`}
+          style={{ paddingLeft: RAIL_W + 8 }}
+        >
+          <span
+            className="pointer-events-none absolute"
+            style={{
+              left: DOT_X - 3,
+              top: '50%',
+              marginTop: -3,
+              width: 6,
+              height: 6,
+              borderRadius: 9999,
+              background: row.direction === 'buy' ? (row.open ? '#7c3aed' : '#0284c7') : '#d97706',
+            }}
+          />
 
-        <span className="w-[86px] shrink-0 font-mono text-[11px] text-muted-foreground">
-          {dayOf(row.date)}
-        </span>
-        <span className="w-[58px] shrink-0 whitespace-nowrap">{dirBadge(row)}</span>
-        <span className="shrink-0 font-mono text-[12px]">{fmt(row.price, 4)}</span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">× {row.qty}</span>
-
-        <span className="flex-1" />
-
-        <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
-          {row.direction === 'buy' ? '-' : '+'}{fmt(amount)}
-        </span>
-
-        {row.pnl != null ? (
-          <span className={`w-[120px] shrink-0 text-right font-mono text-[12px] font-semibold ${marketSignTextClass(row.pnl)}`}>
-            {row.pnl >= 0 ? '+' : ''}{fmt(row.pnl)}
-            <span className="ml-1 text-[10px] font-normal">
-              {(row.pnlPct ?? 0) >= 0 ? '+' : ''}{fmt(row.pnlPct)}%
-            </span>
+          <span className="w-[86px] shrink-0 font-mono text-[11px] text-muted-foreground">
+            {dayOf(row.date)}
           </span>
-        ) : (
-          <span className="w-[120px] shrink-0 text-right text-[10px] text-muted-foreground" />
-        )}
+          <span className="w-[58px] shrink-0 whitespace-nowrap">{dirBadge(row)}</span>
+          <span className="shrink-0 font-mono text-[12px]">{fmt(row.price, 4)}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            × {row.qty}
+            {withEstimate && row.open && row.remaining != null && row.remaining < row.qty && (
+              <span className="ml-1 text-[10px] text-primary/80">剩 {row.remaining}</span>
+            )}
+          </span>
+
+          <span className="flex-1" />
+
+          <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+            {row.direction === 'buy' ? '-' : '+'}{fmt(amount)}
+          </span>
+
+          {row.pnl != null ? (
+            <span className={`w-[150px] shrink-0 text-right font-mono text-[12px] font-semibold ${marketSignTextClass(row.pnl)}`}>
+              {row.pnl >= 0 ? '+' : ''}{fmt(row.pnl)}
+              <span className="ml-1 text-[10px] font-normal">
+                {(row.pnlPct ?? 0) >= 0 ? '+' : ''}{fmt(row.pnlPct)}%
+              </span>
+            </span>
+          ) : withEstimate && row.open ? (
+            <span className="w-[150px] shrink-0 text-right font-mono text-[12px]">
+              {(() => {
+                const est = currentPrice != null ? estimateSellPnl(row, currentPrice) : null
+                if (!est) {
+                  return <span className="text-[10px] text-muted-foreground">{tt('tradeHistoryEstimateNoPrice')}</span>
+                }
+                return (
+                  <>
+                    <span className="mr-1 text-[10px] text-muted-foreground">{tt('tradeHistoryEstimate')}</span>
+                    <span className={`font-semibold ${marketSignTextClass(est.pnl)}`}>
+                      {est.pnl >= 0 ? '+' : ''}{fmt(est.pnl)}
+                      <span className="ml-1 text-[10px] font-normal">
+                        {est.pnlPct >= 0 ? '+' : ''}{fmt(est.pnlPct)}%
+                      </span>
+                    </span>
+                  </>
+                )
+              })()}
+            </span>
+          ) : (
+            <span className="w-[150px] shrink-0 text-right text-[10px] text-muted-foreground" />
+          )}
+        </div>
+        {isSelected && withDetail && <TxDetailCard row={row} paired={pairedRows} />}
       </div>
     )
   }
@@ -1160,15 +1361,15 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
                         </span>
                         <div className="h-px flex-1 bg-border/60" />
                       </div>
-                      {openRows.map(r => renderRow(r, `${OPEN_TOP_REF}-${r.key}`))}
-                      <div className="flex items-center gap-2 pb-1 pt-2" style={{ paddingLeft: RAIL_W + 8 }}>
-                        <span className="text-[11px] font-semibold text-muted-foreground">{tt('tradeHistorySectionFlow')}</span>
-                        <span className="text-[10px] text-muted-foreground/70">{tt('tradeHistoryClickHint')}</span>
-                        <div className="h-px flex-1 bg-border/60" />
-                      </div>
+                      {openRows.map(r => renderRow(r, `${OPEN_TOP_REF}-${r.key}`, false, true))}
                     </>
                   )}
-                  {orderedRows.map(r => renderRow(r, r.key))}
+                  <div className="flex items-center gap-2 pb-1 pt-2" style={{ paddingLeft: RAIL_W + 8 }}>
+                    <span className="text-[11px] font-semibold text-muted-foreground">{tt('tradeHistorySectionFlow')}</span>
+                    <span className="text-[10px] text-muted-foreground/70">{tt('tradeHistoryClickHint')}</span>
+                    <div className="h-px flex-1 bg-border/60" />
+                  </div>
+                  {orderedRows.map(r => renderRow(r, r.key, true))}
                 </div>
               </div>
             </>

@@ -41,6 +41,7 @@ import { AccountDialog } from '@/components/portfolio/AccountDialog'
 import { NewsDialog } from '@/components/portfolio/NewsDialog'
 import { PositionDialog } from '@/components/portfolio/PositionDialog'
 import { StockTradeHistoryDialog } from '@/components/portfolio/StockTradeHistoryDialog'
+import { ManualTradeDialog } from '@/components/portfolio/ManualTradeDialog'
 import { useQuoteRefresh } from '@/hooks/useQuoteRefresh'
 import { loadSort, saveSort } from '@/lib/persisted-sort'
 
@@ -225,6 +226,14 @@ export default function StocksPage() {
   const [showDropdown, setShowDropdown] = useState(false)
   const [searching, setSearching] = useState(false)
   const [refreshingStockList, setRefreshingStockList] = useState(false)
+
+  // Manual trade entry
+  const [showManualTrade, setShowManualTrade] = useState(false)
+  const [manualTradeInitial, setManualTradeInitial] = useState<{ symbol: string; name: string; market: string } | null>(null)
+  const openManualTrade = (initial: { symbol: string; name: string; market: string } | null = null) => {
+    setManualTradeInitial(initial)
+    setShowManualTrade(true)
+  }
 
   // Account form
   const [accountDialogOpen, setAccountDialogOpen] = useState(false)
@@ -546,7 +555,7 @@ export default function StocksPage() {
     }
   }, [])
 
-  const loadPortfolio = useCallback(async () => {
+  const loadPortfolio = useCallback(async (stockRows?: Stock[]) => {
     try {
       // Mutation refresh is local metadata only; render using the quotes already on screen.
       const portfolioData = await fetchAPI<PortfolioSummary>('/portfolio/summary?include_quotes=false&refresh_exchange_rates=false')
@@ -561,7 +570,7 @@ export default function StocksPage() {
       setPortfolio(mergePortfolioQuotes(portfolioData, quotes))
 
       // New symbols may need a quote; cost/quantity/account edits need no market-data fetch.
-      const missing = buildQuoteItemsFrom(stocks, portfolioData).filter(item => !quotes[`${item.market}:${item.symbol}`])
+      const missing = buildQuoteItemsFrom(stockRows ?? stocks, portfolioData).filter(item => !quotes[`${item.market}:${item.symbol}`])
       if (missing.length > 0) {
         void requestQuotes(missing).then(rows => {
           setQuotes(prev => ({ ...prev, ...toQuoteMap(rows) }))
@@ -571,6 +580,16 @@ export default function StocksPage() {
       console.error(e)
     }
   }, [requestQuotes, quotes, stocks])
+
+  const reloadAfterManualTrade = useCallback(async () => {
+    try {
+      const rows = await fetchAPI<Stock[]>('/stocks')
+      setStocks(rows)
+      await loadPortfolio(rows)
+    } catch (e) {
+      console.error('录入后刷新持仓失败:', e)
+    }
+  }, [loadPortfolio])
 
   const loadInitialData = useCallback((signal: AbortSignal): Promise<void> => {
     if (initialLoadPromiseRef.current) return initialLoadPromiseRef.current
@@ -1453,6 +1472,9 @@ export default function StocksPage() {
             <Button variant="secondary" onClick={() => openAccountDialog()}>
               <Building2 className="w-4 h-4" /> {stockT('stocksPage.messages.addAccount')}
             </Button>
+            <Button variant="secondary" onClick={() => openManualTrade()}>
+              <Plus className="w-4 h-4" /> 记一笔
+            </Button>
             <Button data-tour="add-stock" onClick={() => { setStockForm(emptyStockForm); setSearchQuery(''); setShowStockForm(true) }}>
               <Plus className="w-4 h-4" /> {stockT('stocksPage.messages.addStock')}
             </Button>
@@ -1464,6 +1486,9 @@ export default function StocksPage() {
             </Button>
             <Button variant="secondary" size="sm" className="h-8 w-8 p-0" onClick={() => openAccountDialog()}>
               <Building2 className="w-4 h-4" />
+            </Button>
+            <Button variant="secondary" aria-label="记一笔" size="sm" className="h-8 w-8 p-0" onClick={() => openManualTrade()}>
+              <Plus className="w-4 h-4" />
             </Button>
             <Button data-tour="add-stock" aria-label={stockT('stocksPage.messages.addStock')} size="sm" className="h-8 w-8 p-0" onClick={() => { setStockForm(emptyStockForm); setSearchQuery(''); setShowStockForm(true) }}>
               <Plus className="w-4 h-4" />
@@ -1985,6 +2010,7 @@ export default function StocksPage() {
                                       />
                                       <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openNewsDialog(pos.name)} title={stockT('stocksPage.messages.relatedNews')}><Newspaper className="w-3 h-3" /></Button>
                                       <Button variant="ghost" size="icon" className="h-7 w-7 hover:text-primary" title={stockT('stocksPage.messages.deepAnalysis')} onClick={() => openDeepAnalysis(pos.stock_id, pos.symbol, pos.name)}><Brain className="w-3 h-3" /></Button>
+                                      <Button variant="ghost" size="icon" className="h-7 w-7 hover:text-primary" title="记一笔" onClick={() => openManualTrade({ symbol: pos.symbol, name: pos.name, market: pos.market })}><Plus className="w-3 h-3" /></Button>
                                       <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={stockT('stocksPage.messages.editPosition')} onClick={() => openPositionDialog(account.id, pos)}><Pencil className="w-3 h-3" /></Button>
                                       <Button variant="ghost" size="icon" className="h-7 w-7 hover:text-destructive" onClick={() => handleDeletePosition(pos.id)}><Trash2 className="w-3 h-3" /></Button>
                                     </div>
@@ -2153,6 +2179,7 @@ export default function StocksPage() {
                                   />
                                   <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openNewsDialog(pos.name)}><Newspaper className="w-3 h-3" /></Button>
                                   <Button variant="ghost" size="icon" className="h-7 w-7 hover:text-primary" title={stockT('stocksPage.messages.deepAnalysis')} onClick={() => openDeepAnalysis(pos.stock_id, pos.symbol, pos.name)}><Brain className="w-3 h-3" /></Button>
+                                  <Button variant="ghost" size="icon" className="h-7 w-7 hover:text-primary" title="记一笔" onClick={() => openManualTrade({ symbol: pos.symbol, name: pos.name, market: pos.market })}><Plus className="w-3 h-3" /></Button>
                                   <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={stockT('stocksPage.messages.editPosition')} onClick={() => openPositionDialog(account.id, pos)}><Pencil className="w-3 h-3" /></Button>
                                   <Button variant="ghost" size="icon" className="h-7 w-7 hover:text-destructive" onClick={() => handleDeletePosition(pos.id)}><Trash2 className="w-3 h-3" /></Button>
                                 </div>
@@ -2373,6 +2400,15 @@ export default function StocksPage() {
                           onClick={() => openDeepAnalysis(stock.id, stock.symbol, stock.name)}
                         >
                           <Brain className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 hover:text-primary"
+                          onClick={() => openManualTrade({ symbol: stock.symbol, name: stock.name, market: stock.market })}
+                          title="记一笔"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -2719,6 +2755,15 @@ export default function StocksPage() {
         onOpenChange={o => { if (!o) setHistoryStock(null) }}
         symbol={historyStock?.symbol ?? null}
         name={historyStock?.name}
+      />
+
+      <ManualTradeDialog
+        open={showManualTrade}
+        onOpenChange={setShowManualTrade}
+        initialSymbol={manualTradeInitial?.symbol}
+        initialName={manualTradeInitial?.name}
+        initialMarket={manualTradeInitial?.market}
+        onSaved={() => { void reloadAfterManualTrade() }}
       />
 
     </div>

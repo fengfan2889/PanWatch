@@ -72,6 +72,13 @@ class Account(Base):
     name = Column(String, nullable=False)  # 账户名称，如 "招商证券"、"华泰证券"
     available_funds = Column(Float, default=0)  # 可用资金
     enabled = Column(Boolean, default=True)
+    # 显式关联实操盘账户；持仓页的 positions 由实操盘流水重算后同步回写
+    live_trading_account_id = Column(
+        Integer,
+        ForeignKey("live_trading_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -1605,7 +1612,16 @@ class LiveTradingTransaction(Base):
     price = Column(Float, nullable=False, default=0.0)
     quantity = Column(Integer, nullable=False, default=0)
     amount = Column(Float, default=0.0)             # 成交金额（不含费）
-    fees = Column(Float, default=0.0)
+    fees = Column(Float, default=0.0)               # 费用合计（下面七项之和）
+    # 费用分项：券商流水里本来就是分开的，存下来才能在流水详情里逐项展示。
+    # 历史导入数据由 scripts/backfill_fee_components.py 按券商流水回填。
+    stamp_duty = Column(Float, default=0.0)         # 印花税
+    commission = Column(Float, default=0.0)         # 佣金
+    handling_fee = Column(Float, default=0.0)       # 经手费
+    regulatory_fee = Column(Float, default=0.0)     # 证管费
+    settlement_fee = Column(Float, default=0.0)     # 结算费
+    transfer_fee = Column(Float, default=0.0)       # 过户费
+    other_fee = Column(Float, default=0.0)          # 其他费用
     source = Column(String, default="import")       # import / manual / derived
     import_batch = Column(String, default="")
     created_at = Column(DateTime, server_default=func.now())

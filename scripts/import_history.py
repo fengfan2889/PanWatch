@@ -164,7 +164,11 @@ def load_trades(source: Path) -> list[dict]:
         if qty <= 0:
             continue
         is_trade = r["业务名称"] in ("证券买入", "证券卖出")
-        fees = float(sum(float(r[c] or 0) for c in FEE_COLS)) if is_trade else 0.0
+        # 分项一并带过去：导入器按中文列名识别，落库后流水详情能逐项展示
+        fee_parts = {
+            c: (round(float(r[c] or 0), 4) if is_trade else 0.0) for c in FEE_COLS
+        }
+        fees = float(sum(fee_parts.values()))
 
         price = round(float(r["成交价格"]), 4)
         # 转债的"新股入账/配股入账"价格是 0，按面值 100 补，否则成本为 0、盈亏会被高估
@@ -180,6 +184,7 @@ def load_trades(source: Path) -> list[dict]:
             "成交数量": qty,
             "成交金额": round(abs(float(r["发生金额"])), 2),
             "手续费": round(fees, 4),
+            **fee_parts,
             # 流水号要补零成定长，否则按字符串排序 "100" 会排在 "26" 前面，
             # 同一天的成交顺序就乱了，FIFO 配对跟着错
             "_流水号": f"{int(float(r['流水号'] or 0)):012d}",

@@ -2238,6 +2238,57 @@ def _m139_retire_session_legacy(conn: Connection) -> None:
                      {"id": identity, "config": json.dumps(config, ensure_ascii=False)})
 
 
+def _m140_account_live_trading_link(conn: Connection) -> None:
+    """Link portfolio accounts to live-trading accounts for position sync."""
+    if not _has_table(conn, "accounts"):
+        return
+    _add_column_if_missing(
+        conn,
+        "accounts",
+        "live_trading_account_id",
+        "ALTER TABLE accounts ADD COLUMN live_trading_account_id INTEGER",
+    )
+    _create_index_if_missing(
+        conn,
+        "ix_accounts_live_trading_account_id",
+        "CREATE INDEX ix_accounts_live_trading_account_id ON accounts(live_trading_account_id)",
+    )
+    # Backfill existing data by exact name when unambiguous.
+    conn.execute(
+        text(
+            """
+            UPDATE accounts
+            SET live_trading_account_id = (
+                SELECT l.id FROM live_trading_accounts l
+                WHERE l.name = accounts.name
+                ORDER BY l.id LIMIT 1
+            )
+            WHERE live_trading_account_id IS NULL
+              AND EXISTS (
+                SELECT 1 FROM live_trading_accounts l
+                WHERE l.name = accounts.name
+              )
+            """
+        )
+    )
+
+
+def _m141_live_tx_fee_components(conn: Connection) -> None:
+    """Store per-component fees on raw transactions so the flow detail can itemise them."""
+    if not _has_table(conn, "live_trading_transactions"):
+        return
+    for column, ddl in (
+        ("stamp_duty", "ALTER TABLE live_trading_transactions ADD COLUMN stamp_duty FLOAT DEFAULT 0"),
+        ("commission", "ALTER TABLE live_trading_transactions ADD COLUMN commission FLOAT DEFAULT 0"),
+        ("handling_fee", "ALTER TABLE live_trading_transactions ADD COLUMN handling_fee FLOAT DEFAULT 0"),
+        ("regulatory_fee", "ALTER TABLE live_trading_transactions ADD COLUMN regulatory_fee FLOAT DEFAULT 0"),
+        ("settlement_fee", "ALTER TABLE live_trading_transactions ADD COLUMN settlement_fee FLOAT DEFAULT 0"),
+        ("transfer_fee", "ALTER TABLE live_trading_transactions ADD COLUMN transfer_fee FLOAT DEFAULT 0"),
+        ("other_fee", "ALTER TABLE live_trading_transactions ADD COLUMN other_fee FLOAT DEFAULT 0"),
+    ):
+        _add_column_if_missing(conn, "live_trading_transactions", column, ddl)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(101, "agent_config_kind_and_visibility", _m101_agent_config_kind),
     Migration(102, "backfill_agent_kind_data", _m102_backfill_agent_kind),
@@ -2278,6 +2329,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(137, "stock_asset_type", _m137_stock_asset_type),
     Migration(138, "investment_research_delivery", _m138_investment_research),
     Migration(139, "retire_session_legacy", _m139_retire_session_legacy),
+    Migration(140, "account_live_trading_link", _m140_account_live_trading_link),
+    Migration(141, "live_tx_fee_components", _m141_live_tx_fee_components),
 )
 
 

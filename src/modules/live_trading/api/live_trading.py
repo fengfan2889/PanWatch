@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 
@@ -10,7 +12,11 @@ from src.platform.persistence.models import (
     LiveTradingTransaction,
 )
 from src.modules.live_trading.service import LiveTradingService
-from src.modules.live_trading.importer import TradeImporter
+from src.modules.live_trading.importer import (
+    FEE_COMPONENT_KEYS,
+    TradeImporter,
+    fee_components_of,
+)
 from src.modules.live_trading.monitor import check_exits_for_positions, raise_alerts_for_hits
 from src.modules.live_trading import metrics as lt_metrics
 
@@ -388,11 +394,119 @@ def list_transactions(
                 "quantity": t.quantity,
                 "amount": t.amount,
                 "fees": t.fees,
+                # 费用分项（印花税/佣金/经手费/证管费/结算费/过户费/其他）；
+                # 历史数据没回填过时全为 0，前端只展示「费用合计」
+                "fee_detail": fee_components_of(t),
                 "source": t.source,
             }
             for t in items
         ],
     }
+
+
+@router.post("/transactions/manual")
+def create_manual_transaction(body: dict, db: Session = Depends(get_db)):
+    """手工录入一笔买入/卖出，写原始流水并重算持仓、交易，同步持仓页。"""
+    account_id = int(body.get("account_id") or 0)
+    if account_id <= 0:
+        raise HTTPException(status_code=400, detail="缺少账户")
+
+    account = db.get(LiveTradingAccount, account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="账户不存在")
+
+    symbol = str(body.get("stock_symbol") or "").strip()
+    if not symbol:
+        raise HTTPException(status_code=400, detail="缺少股票代码")
+
+    direction = str(body.get("direction") or "").strip().lower()
+    if direction not in ("buy", "sell"):
+        raise HTTPException(status_code=400, detail="direction 只能是 buy 或 sell")
+
+    try:
+        price = float(body.get("price") or 0)
+        quantity = int(body.get("quantity") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="价格或数量无效")
+    if price <= 0 or quantity <= 0:
+        raise HTTPException(status_code=400, detail="价格或数量必须大于 0")
+
+    raw_fees = body.get("fees") if isinstance(body.get("fees"), dict) else {}
+    components: dict[str, float] = {}
+    fees = 0.0
+    for key in FEE_COMPONENT_KEYS:
+        try:
+            value = round(float((raw_fees.get(key) if key in raw_fees else body.get(key)) or 0), 4)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"费用 {key} 无效")
+        if value < 0:
+            raise HTTPException(status_code=400, detail=f"费用 {key} 不能为负")
+        components[key] = value
+        fees += value
+    fees = round(fees, 4)
+
+    turnover = price * quantity
+    amount = turnover + fees if direction == "buy" else turnover - fees
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="扣费后金额无效")
+
+    if direction == "sell":
+        market = str(body.get("stock_market") or "CN").strip() or "CN"
+        pos = (
+            db.query(LiveTradingPosition)
+            .filter(
+                LiveTradingPosition.account_id == account_id,
+                LiveTradingPosition.stock_symbol == symbol,
+                LiveTradingPosition.stock_market == market,
+                LiveTradingPosition.status == "open",
+            )
+            .first()
+        )
+        if pos is None or pos.quantity < quantity:
+            available = pos.quantity if pos else 0
+            raise HTTPException(
+                status_code=400,
+                detail=f"可卖数量不足：持有 {available}，卖出 {quantity}",
+            )
+
+    raw_date = str(body.get("trade_date") or "").strip()
+    try:
+        trade_date = datetime.fromisoformat(raw_date.replace("Z", "+00:00")) if raw_date else datetime.now()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="日期格式无效")
+    if trade_date.tzinfo is not None:
+        trade_date = trade_date.replace(tzinfo=None)
+
+    tx = LiveTradingTransaction(
+        account_id=account_id,
+        stock_symbol=symbol,
+        stock_market=str(body.get("stock_market") or "CN").strip() or "CN",
+        stock_name=str(body.get("stock_name") or "").strip(),
+        trade_date=trade_date,
+        direction=direction,
+        price=price,
+        quantity=quantity,
+        amount=round(amount, 4),
+        fees=round(fees, 4),
+        stamp_duty=components["stamp_duty"],
+        commission=components["commission"],
+        handling_fee=components["handling_fee"],
+        regulatory_fee=components["regulatory_fee"],
+        settlement_fee=components["settlement_fee"],
+        transfer_fee=components["transfer_fee"],
+        other_fee=components["other_fee"],
+        source="manual",
+        import_batch="manual",
+    )
+    db.add(tx)
+    db.flush()
+
+    importer = TradeImporter(db, account_id)
+    result = importer.rebuild(account.cost_method or "fifo")
+    result["transaction_id"] = tx.id
+    result["amount"] = round(amount, 2)
+    result["fees"] = round(fees, 2)
+    return result
 
 
 @router.get("/diluted-cost")

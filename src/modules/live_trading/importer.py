@@ -13,11 +13,14 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 from src.platform.persistence.models import (
+    Account,
     LiveTradingAccount,
     LiveTradingAlert,
     LiveTradingPosition,
     LiveTradingTrade,
     LiveTradingTransaction,
+    Position,
+    Stock,
 )
 from .matching import match_all, normalize_method
 from .service import LiveTradingService
@@ -56,6 +59,125 @@ DIRECTION_NORMALIZE = {
     "买入": "buy", "买": "buy", "BUY": "buy", "Buy": "buy", "B": "buy",
     "卖出": "sell", "卖": "sell", "SELL": "sell", "Sell": "sell", "S": "sell",
 }
+
+# 费用分项：券商流水本来就是分列给的，落库时保留下来，
+# 历史流水详情才能逐项展示，而不是只有一个「手续费」总数。
+# (字段名, 可识别的列名候选)
+FEE_COMPONENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("stamp_duty", ("stamp_duty", "印花税")),
+    ("commission", ("commission", "佣金")),
+    ("handling_fee", ("handling_fee", "经手费")),
+    ("regulatory_fee", ("regulatory_fee", "证管费")),
+    ("settlement_fee", ("settlement_fee", "结算费")),
+    ("transfer_fee", ("transfer_fee", "过户费")),
+    ("other_fee", ("other_fee", "其他费用")),
+)
+
+FEE_COMPONENT_KEYS: tuple[str, ...] = tuple(key for key, _ in FEE_COMPONENTS)
+
+
+def empty_fee_components() -> dict[str, float]:
+    return {key: 0.0 for key in FEE_COMPONENT_KEYS}
+
+
+def fee_components_of(tx: Any) -> dict[str, float]:
+    """从流水行（ORM 对象或 dict）里取费用分项，缺列按 0 处理。"""
+    out: dict[str, float] = {}
+    for key in FEE_COMPONENT_KEYS:
+        if isinstance(tx, dict):
+            raw = tx.get(key)
+        else:
+            raw = getattr(tx, key, None)
+        try:
+            out[key] = round(float(raw or 0), 4)
+        except (TypeError, ValueError):
+            out[key] = 0.0
+    return out
+
+
+def sync_positions_to_portfolio(db: Session, live_account_id: int) -> dict:
+    """把实操盘 open 持仓同步回持仓页的 stocks/positions。
+
+    账户关系优先用 accounts.live_trading_account_id；历史数据未回填时，
+    按唯一同名账户兜底并写回关联字段。
+    """
+    live_account = db.get(LiveTradingAccount, live_account_id)
+    if live_account is None:
+        return {"synced": 0, "removed": 0, "reason": "live_account_not_found"}
+
+    portfolio = (
+        db.query(Account)
+        .filter(Account.live_trading_account_id == live_account_id)
+        .first()
+    )
+    if portfolio is None:
+        matches = db.query(Account).filter(Account.name == live_account.name).all()
+        if len(matches) == 1:
+            portfolio = matches[0]
+            portfolio.live_trading_account_id = live_account_id
+        else:
+            return {"synced": 0, "removed": 0, "reason": "portfolio_account_not_linked"}
+
+    open_positions = (
+        db.query(LiveTradingPosition)
+        .filter(
+            LiveTradingPosition.account_id == live_account_id,
+            LiveTradingPosition.status == "open",
+            LiveTradingPosition.quantity > 0,
+        )
+        .all()
+    )
+
+    keep_stock_ids: set[int] = set()
+    for pos in open_positions:
+        stock = (
+            db.query(Stock)
+            .filter(
+                Stock.symbol == pos.stock_symbol,
+                Stock.market == pos.stock_market,
+            )
+            .first()
+        )
+        if stock is None:
+            stock = Stock(
+                symbol=pos.stock_symbol,
+                name=pos.stock_name or pos.stock_symbol,
+                market=pos.stock_market or "CN",
+                asset_type="stock",
+                sort_order=0,
+            )
+            db.add(stock)
+            db.flush()
+        keep_stock_ids.add(stock.id)
+
+        row = (
+            db.query(Position)
+            .filter(
+                Position.account_id == portfolio.id,
+                Position.stock_id == stock.id,
+            )
+            .first()
+        )
+        if row is None:
+            row = Position(
+                account_id=portfolio.id,
+                stock_id=stock.id,
+                quantity=pos.quantity,
+                cost_price=pos.cost_price or 0,
+                invested_amount=(pos.cost_price or 0) * pos.quantity,
+            )
+            db.add(row)
+        else:
+            row.quantity = pos.quantity
+            row.cost_price = pos.cost_price or 0
+            row.invested_amount = (pos.cost_price or 0) * pos.quantity
+
+    remove_q = db.query(Position).filter(Position.account_id == portfolio.id)
+    if keep_stock_ids:
+        remove_q = remove_q.filter(~Position.stock_id.in_(keep_stock_ids))
+    removed = remove_q.delete(synchronize_session=False)
+
+    return {"synced": len(keep_stock_ids), "removed": removed}
 
 
 def _parse_datetime(val: Any) -> datetime | None:
@@ -118,6 +240,12 @@ def _detect_columns(df: pd.DataFrame) -> dict[str, str]:
             if col:
                 mapping[target] = col
                 break
+    for key, candidates in FEE_COMPONENTS:
+        for cand in candidates:
+            col = lower_cols.get(cand.lower())
+            if col:
+                mapping[key] = col
+                break
     return mapping
 
 
@@ -178,6 +306,18 @@ class TradeImporter:
                 row["fees"] = float(row.get("fees") or 0)
                 row["amount"] = float(row.get("amount") or (row["price"] * row["quantity"]))
                 row["trade_time"] = _parse_datetime(row.get("trade_time"))
+
+                # 费用分项：列存在就逐项取；只给了合计的话分项留空，
+                # 前端会退化成只显示「费用合计」，不编造分项。
+                components = empty_fee_components()
+                for key in FEE_COMPONENT_KEYS:
+                    try:
+                        components[key] = round(float(row.get(key) or 0), 4)
+                    except (TypeError, ValueError):
+                        components[key] = 0.0
+                if row["fees"] <= 0:
+                    row["fees"] = round(sum(components.values()), 4)
+                row["fee_components"] = components
 
                 if not row["symbol"] or row["quantity"] == 0:
                     row["_valid"] = False
@@ -299,6 +439,7 @@ class TradeImporter:
                    round(float(r.get("price") or 0), 4), int(r.get("quantity") or 0))
             if key in existing:
                 continue
+            components = r.get("fee_components") or empty_fee_components()
             self.db.add(LiveTradingTransaction(
                 account_id=self.account_id,
                 stock_symbol=r["symbol"],
@@ -310,6 +451,13 @@ class TradeImporter:
                 quantity=int(r.get("quantity") or 0),
                 amount=round(float(r.get("amount") or 0), 4),
                 fees=round(float(r.get("fees") or 0), 4),
+                stamp_duty=round(float(components.get("stamp_duty") or 0), 4),
+                commission=round(float(components.get("commission") or 0), 4),
+                handling_fee=round(float(components.get("handling_fee") or 0), 4),
+                regulatory_fee=round(float(components.get("regulatory_fee") or 0), 4),
+                settlement_fee=round(float(components.get("settlement_fee") or 0), 4),
+                transfer_fee=round(float(components.get("transfer_fee") or 0), 4),
+                other_fee=round(float(components.get("other_fee") or 0), 4),
                 source="import",
                 import_batch=self.batch_id,
             ))
@@ -392,6 +540,7 @@ class TradeImporter:
 
         self.db.flush()
         self.svc.recompute_account_stats(self.account_id)
+        sync_result = sync_positions_to_portfolio(self.db, self.account_id)
         self.db.commit()
 
         return {
@@ -401,6 +550,7 @@ class TradeImporter:
             "positions_created": len(open_positions) + len(trades),
             "open_positions": len(open_positions),
             "total_pnl": round(total_pnl, 4),
+            "portfolio_sync": sync_result,
         }
 
 

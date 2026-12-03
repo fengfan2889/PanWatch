@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import { StockTradeHistoryDialog } from '@/components/portfolio/StockTradeHistoryDialog'
+import { ManualTradeDialog } from '@/components/portfolio/ManualTradeDialog'
 import { loadSort, saveSort } from '@/lib/persisted-sort'
 import { marketSignTextClass } from '@/lib/market-colors'
 
@@ -122,6 +123,7 @@ export default function LiveTradingPage() {
   const [tab, setTab] = useState<'positions' | 'trades' | 'alerts' | 'accounts'>('positions')
   const [showImport, setShowImport] = useState(false)
   const [showAddPos, setShowAddPos] = useState(false)
+  const [showTradeEntry, setShowTradeEntry] = useState(false)
   const [showAddAcct, setShowAddAcct] = useState(false)
   const [showEditRules, setShowEditRules] = useState<Position | null>(null)
   const [showEditAcct, setShowEditAcct] = useState<Account | null>(null)
@@ -456,6 +458,7 @@ export default function LiveTradingPage() {
             <div className="text-base font-semibold">当前持仓</div>
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => setShowImport(true)}><Upload className="h-4 w-4 mr-1" />导入流水</Button>
+              <Button variant="outline" size="sm" onClick={() => setShowTradeEntry(true)}><Plus className="h-4 w-4 mr-1" />记一笔</Button>
               <Button variant="outline" size="sm" onClick={() => setShowAddPos(true)}><Plus className="h-4 w-4 mr-1" />手动添加</Button>
             </div>
           </div>
@@ -816,6 +819,13 @@ export default function LiveTradingPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ManualTradeDialog
+        open={showTradeEntry}
+        onOpenChange={setShowTradeEntry}
+        initialAccountId={activeAccount}
+        onSaved={() => refreshAll()}
+      />
 
       {/* ==== Add Account Dialog ==== */}
       <Dialog open={showAddAcct} onOpenChange={setShowAddAcct}>
