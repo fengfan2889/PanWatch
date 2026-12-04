@@ -1,6 +1,23 @@
 import { interfaceText, isEnglishInterface } from './locale'
 
-const API_BASE = '/api'
+/**
+ * Context path 支持：部署在 nginx 子路径（如 /panwatch）下时，
+ * 后端会在 index.html 注入 window.__PANWATCH_BASE__。所有前端 URL 统一走这里。
+ */
+export const BASE_PATH: string = (() => {
+  if (typeof window === 'undefined') return ''
+  const raw = (window as any).__PANWATCH_BASE__
+  if (typeof raw !== 'string' || !raw) return ''
+  const clean = raw.replace(/^\/+|\/+$/g, '')
+  return clean ? `/${clean}` : '' // /panwatch/ 或 panwatch -> /panwatch
+})()
+
+export function withBase(path: string): string {
+  if (!path.startsWith('/')) path = '/' + path
+  return BASE_PATH ? `${BASE_PATH}${path}` : path
+}
+
+const API_BASE = withBase('/api')
 const DEFAULT_TIMEOUT_MS = 20000
 
 export interface ApiResponse<T> {
@@ -150,7 +167,7 @@ export function getToken(): string | null {
 export function logout() {
   localStorage.removeItem('token')
   localStorage.removeItem('token_expires')
-  window.location.href = '/login'
+  window.location.href = withBase('/login')
 }
 
 export function isAuthenticated(): boolean {

@@ -1,5 +1,6 @@
 .env
 .env.eval
+scripts/deploy.json
 __pycache__/
 *.pyc
 .venv/

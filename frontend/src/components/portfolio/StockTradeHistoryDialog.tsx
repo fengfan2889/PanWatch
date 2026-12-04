@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchAPI } from '@panwatch/api/client'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
+import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import { marketSignTextClass } from '@/lib/market-colors'
 import { calcFees, feePartsTotal } from '@/lib/trade-fees'
 
@@ -85,6 +86,8 @@ interface Props {
   onOpenChange: (open: boolean) => void
   symbol: string | null
   name?: string
+  /** 单票重算完成后回调，让调用页刷新持仓 */
+  onRebuilt?: () => void
 }
 
 const fmt = (v: number | null | undefined, digits = 2) =>
@@ -564,8 +567,9 @@ function TxDetailCard({ row, paired }: { row: FlowRow; paired: FlowRow[] }) {
  * 顶部：按现价算的累计盈亏、买入卖出汇总、价格走势图（带买卖点）
  * 下方：当前持仓（真实买入批次）+ 历史流水（倒序，连线表示配对关系）
  */
-export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Props) {
+export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRebuilt }: Props) {
   const { t } = useTranslation('configuration')
+  const { toast } = useToast()
   const tt = (key: string, opts?: Record<string, unknown>) =>
     (t as unknown as (k: string, o?: Record<string, unknown>) => string)(`stocksPage.messages.${key}`, opts)
 
@@ -593,6 +597,10 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
   const [priceText, setPriceText] = useState('')
   const [priceEdited, setPriceEdited] = useState(false)
   const [method, setMethod] = useState<'fifo' | 'lifo'>('fifo')
+  // 单票重算要带账户 id，从流水里取（没有流水时退化为第一个账户）
+  const [accountId, setAccountId] = useState<number | null>(null)
+  const [rebuildTick, setRebuildTick] = useState(0)
+  const [rebuilding, setRebuilding] = useState(false)
   const [loading, setLoading] = useState(false)
   const [lines, setLines] = useState<FlowLine[]>([])
   const [svgHeight, setSvgHeight] = useState(0)
@@ -619,7 +627,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
 
     Promise.all([
       fetchAPI<{ trades: Trade[] }>('/live-trading/trades'),
-      fetchAPI<{ transactions: { id: number; trade_date: string; direction: string; price: number; quantity: number; amount: number; fees: number; fee_detail?: FeeDetail | null; stock_symbol: string }[] }>(
+      fetchAPI<{ transactions: { id: number; account_id: number; trade_date: string; direction: string; price: number; quantity: number; amount: number; fees: number; fee_detail?: FeeDetail | null; stock_symbol: string }[] }>(
         `/live-trading/transactions?symbol=${encodeURIComponent(symbol)}`),
       fetchAPI<{ positions: OpenPosition[] }>('/live-trading/positions?status=open'),
       fetchAPI<{ accounts: { id: number; cost_method?: string }[] }>('/live-trading/accounts'),
@@ -643,6 +651,8 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
           feeDetail: x.fee_detail ?? null,
         })))
         setOpenPos((ps?.positions || []).find(p => p.stock_symbol === symbol) || null)
+        const firstTx = (tx?.transactions || [])[0]
+        setAccountId(firstTx?.account_id ?? (ac?.accounts || [])[0]?.id ?? null)
         const m = (ac?.accounts || [])[0]?.cost_method
         setMethod(m === 'lifo' ? 'lifo' : 'fifo')
         const px = qt?.current_price
@@ -658,7 +668,26 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
       })
 
     return () => { cancelled = true }
-  }, [open, symbol])
+  }, [open, symbol, rebuildTick])
+
+  /** 只重算这一只股票：后端按 (symbol, market) 分组独立配对，结果和全量重算一致 */
+  const handleRebuild = useCallback(async () => {
+    if (!symbol || !accountId || rebuilding) return
+    setRebuilding(true)
+    try {
+      await fetchAPI(
+        `/live-trading/recalculate?account_id=${accountId}&method=${method}&symbol=${encodeURIComponent(symbol)}`,
+        { method: 'POST' },
+      )
+      toast(tt('tradeHistoryRebuildDone'), 'success')
+      setRebuildTick(n => n + 1)
+      onRebuilt?.()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : tt('tradeHistoryRebuildFailed'), 'error')
+    } finally {
+      setRebuilding(false)
+    }
+  }, [symbol, accountId, rebuilding, method, toast, tt, onRebuilt])
 
   // 日 K 线：区间按最早一笔成交推算，最长 1500 天
   useEffect(() => {
@@ -1072,10 +1101,20 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name }: Pr
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+          {/* pr-9 给右上角的关闭按钮留位，否则「重算本股」会被它盖住 */}
+          <DialogTitle className="flex items-center gap-2 pr-9">
             <span>{title}</span>
             <span className="font-mono text-sm text-muted-foreground">{symbol}</span>
             <Badge variant="outline" className="text-[10px]">{tt('tradeHistoryTitle')}</Badge>
+            <button
+              type="button"
+              onClick={() => { void handleRebuild() }}
+              disabled={rebuilding || loading || !accountId}
+              title={tt('tradeHistoryRebuildHint')}
+              className="ml-auto flex h-6 items-center gap-1 rounded border border-border/70 px-2 text-[11px] font-normal text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {rebuilding ? tt('tradeHistoryRebuilding') : tt('tradeHistoryRebuild')}
+            </button>
           </DialogTitle>
           <DialogDescription>
             {loading

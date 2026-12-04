@@ -167,6 +167,12 @@ export const mergePortfolioQuotes = (
     const accPnlPct = accCost > 0 ? (accPnl / accCost * 100) : 0
     const accTotalAssets = accMarketValue + account.available_funds
 
+    // 后端的 quotes_complete 只代表「它自己这次有没有取到行情」。
+    // 页面用 include_quotes=false 请求、行情在浏览器侧合并，
+    // 所以必须按合并后的结果重算，否则这个标记永远是 false，
+    // 汇总卡片会被判成「行情不全」而全部显示 --。
+    const accQuotesComplete = positions.every(pos => hasQuotePrice(pos.current_price))
+
     grandMarketValue += accMarketValue
     grandCost += accCost
     grandAvailable += account.available_funds
@@ -180,6 +186,7 @@ export const mergePortfolioQuotes = (
       total_pnl_pct: round2(accPnlPct),
       total_daily_pnl: round2(accDailyPnl),
       total_assets: round2(accTotalAssets),
+      quotes_complete: accQuotesComplete,
       positions,
     }
   })
@@ -199,6 +206,7 @@ export const mergePortfolioQuotes = (
       total_daily_pnl: round2(grandDailyPnl),
       available_funds: round2(grandAvailable),
       total_assets: round2(grandTotalAssets),
+      quotes_complete: accounts.every(account => account.quotes_complete !== false),
     },
   }
 }

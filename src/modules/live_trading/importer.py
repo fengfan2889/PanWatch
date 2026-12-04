@@ -95,11 +95,18 @@ def fee_components_of(tx: Any) -> dict[str, float]:
     return out
 
 
-def sync_positions_to_portfolio(db: Session, live_account_id: int) -> dict:
+def sync_positions_to_portfolio(
+    db: Session,
+    live_account_id: int,
+    symbol: str | None = None,
+) -> dict:
     """把实操盘 open 持仓同步回持仓页的 stocks/positions。
 
     账户关系优先用 accounts.live_trading_account_id；历史数据未回填时，
     按唯一同名账户兜底并写回关联字段。
+
+    symbol: 只同步这一只股票（单票重算用）。此时不会碰其他股票的持仓行，
+    该股重算后若已无持仓，只删它自己那一行。
     """
     live_account = db.get(LiveTradingAccount, live_account_id)
     if live_account is None:
@@ -118,15 +125,14 @@ def sync_positions_to_portfolio(db: Session, live_account_id: int) -> dict:
         else:
             return {"synced": 0, "removed": 0, "reason": "portfolio_account_not_linked"}
 
-    open_positions = (
-        db.query(LiveTradingPosition)
-        .filter(
-            LiveTradingPosition.account_id == live_account_id,
-            LiveTradingPosition.status == "open",
-            LiveTradingPosition.quantity > 0,
-        )
-        .all()
+    pos_q = db.query(LiveTradingPosition).filter(
+        LiveTradingPosition.account_id == live_account_id,
+        LiveTradingPosition.status == "open",
+        LiveTradingPosition.quantity > 0,
     )
+    if symbol:
+        pos_q = pos_q.filter(LiveTradingPosition.stock_symbol == symbol)
+    open_positions = pos_q.all()
 
     keep_stock_ids: set[int] = set()
     for pos in open_positions:
@@ -173,11 +179,25 @@ def sync_positions_to_portfolio(db: Session, live_account_id: int) -> dict:
             row.invested_amount = (pos.cost_price or 0) * pos.quantity
 
     remove_q = db.query(Position).filter(Position.account_id == portfolio.id)
-    if keep_stock_ids:
-        remove_q = remove_q.filter(~Position.stock_id.in_(keep_stock_ids))
-    removed = remove_q.delete(synchronize_session=False)
+    if symbol:
+        # 单票同步：范围只到这只股票，其他持仓一律不动。
+        # 该股重算后没有持仓了，就把它自己那一行删掉。
+        stock_ids = {
+            s.id for s in db.query(Stock).filter(Stock.symbol == symbol).all()
+        }
+        if stock_ids:
+            remove_q = remove_q.filter(Position.stock_id.in_(stock_ids))
+            if keep_stock_ids:
+                remove_q = remove_q.filter(~Position.stock_id.in_(keep_stock_ids))
+            removed = remove_q.delete(synchronize_session=False)
+        else:
+            removed = 0
+    else:
+        if keep_stock_ids:
+            remove_q = remove_q.filter(~Position.stock_id.in_(keep_stock_ids))
+        removed = remove_q.delete(synchronize_session=False)
 
-    return {"synced": len(keep_stock_ids), "removed": removed}
+    return {"synced": len(keep_stock_ids), "removed": removed, "symbol": symbol}
 
 
 def _parse_datetime(val: Any) -> datetime | None:
@@ -466,12 +486,17 @@ class TradeImporter:
         self.db.flush()
         return added
 
-    def rebuild(self, method: str | None = None) -> dict:
+    def rebuild(self, method: str | None = None, symbol: str | None = None) -> dict:
         """
         用原始流水重算已平仓交易和当前持仓。
 
         method: fifo / lifo，不传则用账户当前设置。
-        注意：会清空该账户现有的 trades 和 positions（流水不动），
+        symbol: 只重算这一只股票；不传则重算整个账户。
+
+        配对本身就是按 (symbol, market) 分组独立进行的，所以单票重算与
+        全量重算对同一只股票的结果完全一致，区别只是范围和耗时。
+
+        注意：会清空范围内的 trades 和 positions（流水不动），
         手工添加的持仓也会被清掉——这是重算的必然结果。
         """
         acc = self.db.get(LiveTradingAccount, self.account_id)
@@ -479,15 +504,31 @@ class TradeImporter:
         if acc is not None:
             acc.cost_method = method
 
-        self.db.query(LiveTradingTrade).filter(
-            LiveTradingTrade.account_id == self.account_id).delete()
-        self.db.query(LiveTradingPosition).filter(
-            LiveTradingPosition.account_id == self.account_id).delete()
+        symbol = (symbol or "").strip() or None
+
+        trade_q = self.db.query(LiveTradingTrade).filter(
+            LiveTradingTrade.account_id == self.account_id)
+        pos_q = self.db.query(LiveTradingPosition).filter(
+            LiveTradingPosition.account_id == self.account_id)
+        tx_q = self.db.query(LiveTradingTransaction).filter(
+            LiveTradingTransaction.account_id == self.account_id)
+
+        if symbol:
+            # 先确认有流水：代码打错时宁可报错，也不要把已有持仓「重算没了」
+            if not tx_q.filter(
+                LiveTradingTransaction.stock_symbol == symbol
+            ).count():
+                raise ValueError(f"账户下没有 {symbol} 的成交流水")
+            trade_q = trade_q.filter(LiveTradingTrade.stock_symbol == symbol)
+            pos_q = pos_q.filter(LiveTradingPosition.stock_symbol == symbol)
+            tx_q = tx_q.filter(LiveTradingTransaction.stock_symbol == symbol)
+
+        trade_q.delete()
+        pos_q.delete()
         self.db.flush()
 
         txs = (
-            self.db.query(LiveTradingTransaction)
-            .filter(LiveTradingTransaction.account_id == self.account_id)
+            tx_q
             # 同一天多笔必须按入库顺序处理，否则同一天先买还是先卖不确定，
             # FIFO 配对结果会飘
             .order_by(LiveTradingTransaction.trade_date.asc(), LiveTradingTransaction.id.asc())
@@ -540,11 +581,14 @@ class TradeImporter:
 
         self.db.flush()
         self.svc.recompute_account_stats(self.account_id)
-        sync_result = sync_positions_to_portfolio(self.db, self.account_id)
+        sync_result = sync_positions_to_portfolio(
+            self.db, self.account_id, symbol=symbol)
         self.db.commit()
 
         return {
             "cost_method": method,
+            "scope": "symbol" if symbol else "account",
+            "symbol": symbol,
             "transactions": len(rows),
             "trades_created": len(trades),
             "positions_created": len(open_positions) + len(trades),

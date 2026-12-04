@@ -1,13 +1,14 @@
 // PanWatch Service Worker
 const CACHE_NAME = 'panwatch-v2';
 
-// 需要缓存的静态资源
+// 需要缓存的静态资源（相对 scope，兼容 nginx context path 部署）
+const SCOPE = self.registration.scope;
 const STATIC_ASSETS = [
-  '/',
-  '/manifest.json',
-  '/manifest.zh-CN.json',
-  '/icon-192.png',
-  '/icon-512.png',
+  SCOPE,
+  new URL('manifest.json', SCOPE).href,
+  new URL('manifest.zh-CN.json', SCOPE).href,
+  new URL('icon-192.png', SCOPE).href,
+  new URL('icon-512.png', SCOPE).href,
 ];
 
 // 安装时缓存静态资源

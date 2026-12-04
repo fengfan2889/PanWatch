@@ -1622,11 +1622,56 @@ from src.bootstrap.application import app, application_lifespan  # noqa: E402
 
 app.router.lifespan_context = lifespan
 
+# Context path（nginx 子路径部署）：PANWATCH_BASE_PATH=/panwatch
+# 兼容两种 nginx 转发：① 原样转发 /panwatch/api/... ② proxy_pass 尾斜杠剥掉前缀。
+# 统一在这里剥掉前缀并写入 root_path，FastAPI 业务路由无需感知。
+BASE_PATH = "/" + os.environ.get("PANWATCH_BASE_PATH", "").strip().strip("/") if os.environ.get("PANWATCH_BASE_PATH", "").strip().strip("/") else ""
+
+
+class BasePathMiddleware:
+    """纯 ASGI 中间件，避免 BaseHTTPMiddleware 对 SSE 流的影响。"""
+
+    def __init__(self, asgi_app, base_path: str = ""):
+        self.asgi_app = asgi_app
+        self.base_path = base_path.rstrip("/")
+
+    async def __call__(self, scope, receive, send):
+        if self.base_path and scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path == self.base_path:
+                scope["path"] = "/"
+            elif path.startswith(self.base_path + "/"):
+                scope["path"] = path[len(self.base_path):]
+            else:
+                # nginx 已用 proxy_pass 尾斜杠剥掉前缀：路径本身无需处理
+                await self.asgi_app(scope, receive, send)
+                return
+            scope["raw_path"] = scope["path"].encode("utf-8")
+            scope["root_path"] = self.base_path
+        await self.asgi_app(scope, receive, send)
+
+
+if BASE_PATH:
+    app.add_middleware(BasePathMiddleware, base_path=BASE_PATH)
+    logger.info(f"Context path 已启用: {BASE_PATH}")
+
 # 生产环境静态文件服务
 static_dir = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(static_dir):
-    from fastapi.staticfiles import StaticFiles
-    from fastapi.responses import FileResponse
+    from fastapi.responses import HTMLResponse, FileResponse
+
+    def _index_html() -> str:
+        """读取并注入 base 标签与全局变量，让同一份前端产物支持任意 context path。"""
+        html = open(os.path.join(static_dir, "index.html"), encoding="utf-8").read()
+        inject = (
+            f'<base href="{BASE_PATH}/">'
+            f'<script>window.__PANWATCH_BASE__="{BASE_PATH}";</script>'
+        )
+        marker = "<!-- BASE_PATH_INJECT -->"
+        if marker in html:
+            return html.replace(marker, inject, 1)
+        # 构建后注释可能被压缩掉，回退到 <head> 后插入
+        return html.replace("<head>", f"<head>{inject}", 1)
 
     # SPA 路由：所有非 API 请求返回 index.html
     @app.get("/{path:path}")
@@ -1634,14 +1679,16 @@ if os.path.exists(static_dir):
         file_path = os.path.join(static_dir, path)
         if os.path.isfile(file_path):
             return FileResponse(file_path)
-        return FileResponse(os.path.join(static_dir, "index.html"))
+        return HTMLResponse(_index_html())
 
-    logger.info(f"静态文件服务已启用: {static_dir}")
+    logger.info(f"静态文件服务已启用: {static_dir} (base={BASE_PATH or '/'})")
 
 
 if __name__ == "__main__":
-    print("盯盘侠启动: http://127.0.0.1:8000")
-    print("API 文档: http://127.0.0.1:8000/docs")
+    # 部署时可用 PANWATCH_PORT 改监听端口；本地不设置时仍是 8000
+    _port = int(os.environ.get("PANWATCH_PORT", "8000"))
+    print(f"盯盘侠启动: http://127.0.0.1:{_port}")
+    print(f"API 文档: http://127.0.0.1:{_port}/docs")
     # 生产(Docker `python server.py`)不应开 reload:uvicorn 文件监听会多起一个 reloader
     # 子进程、浪费资源,且监听 data/ 写入易误触发重启。本地热重载用 `make dev-api`
     # (uvicorn --reload),或显式设 DEV_RELOAD=1。
@@ -1649,7 +1696,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "server:app",
         host="0.0.0.0",
-        port=8000,
+        port=_port,
         reload=_dev_reload,
         reload_dirs=["src", "."] if _dev_reload else None,
         reload_excludes=["data/*", "frontend/*", ".claude/*"] if _dev_reload else None,

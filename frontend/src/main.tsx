@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmProvider } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { BASE_PATH } from '@panwatch/api/client'
 import App from './App'
 import { ToastProvider } from '@panwatch/base-ui/components/ui/toast'
 import { getCurrentLocale, i18nReady } from './i18n'
@@ -21,7 +22,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <React.Suspense fallback={<div className="min-h-dvh bg-background" />}>
     <MarketColorProvider>
-      <BrowserRouter>
+      <BrowserRouter basename={BASE_PATH || undefined}>
         <ToastProvider>
           <ApplicationConfirmProvider><App /></ApplicationConfirmProvider>
         </ToastProvider>

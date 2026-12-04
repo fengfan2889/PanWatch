@@ -345,18 +345,23 @@ async def import_execute(
 def recalculate(
     account_id: int,
     method: str = "fifo",
+    symbol: str | None = None,
     db: Session = Depends(get_db),
 ):
     """
     按指定成本结转方式重算。
 
     method: fifo（先进先出）/ lifo（后进先出）
+    symbol: 只重算这一只股票；不传则重算整个账户。
     用 live_trading_transactions 里的原始流水重跑配对，
-    会重建该账户的 trades 和 positions（流水本身不动）。
+    会重建范围内的 trades 和 positions（流水本身不动）。
     """
     importer = TradeImporter(db, account_id)
     try:
-        return importer.rebuild(method=method)
+        return importer.rebuild(method=method, symbol=symbol)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
@@ -502,7 +507,9 @@ def create_manual_transaction(body: dict, db: Session = Depends(get_db)):
     db.flush()
 
     importer = TradeImporter(db, account_id)
-    result = importer.rebuild(account.cost_method or "fifo")
+    # 只重算这只股票：配对是按股票分组独立的，结果和全量重算一致，
+    # 但不会把其他股票的 trades/positions 删了重建
+    result = importer.rebuild(account.cost_method or "fifo", symbol=symbol)
     result["transaction_id"] = tx.id
     result["amount"] = round(amount, 2)
     result["fees"] = round(fees, 2)

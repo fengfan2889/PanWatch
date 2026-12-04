@@ -2,6 +2,7 @@ import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain } from 'lucide-react'
+import { withBase } from '@panwatch/api/client'
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
 import { useLocalStorage } from '@/lib/utils'
@@ -2575,7 +2576,7 @@ export default function StocksPage() {
                       <div className="px-3.5 pb-3.5 pt-0">
                         <p className="text-[11px] text-muted-foreground">
                           {stockT('stocksPage.messages.agentConfigHint')}
-                          <a href="/agents" className="text-primary hover:underline">{stockT('stocksPage.messages.configureAgent')}</a>
+                          <a href={withBase('/agents')} className="text-primary hover:underline">{stockT('stocksPage.messages.configureAgent')}</a>
                         </p>
                       </div>
                     )}
@@ -2755,6 +2756,7 @@ export default function StocksPage() {
         onOpenChange={o => { if (!o) setHistoryStock(null) }}
         symbol={historyStock?.symbol ?? null}
         name={historyStock?.name}
+        onRebuilt={() => { void reloadAfterManualTrade() }}
       />
 
       <ManualTradeDialog
