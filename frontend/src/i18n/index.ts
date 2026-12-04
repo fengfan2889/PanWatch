@@ -1,5 +1,6 @@
 import i18n, { type BackendModule } from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { withBase } from '@panwatch/api/client'
 
 import { resourceLoaders } from './loaders'
 
@@ -44,10 +45,9 @@ function applyLocale(locale: string) {
     const metadata = i18n.getResource(normalized, 'common', 'product')
     if (!metadata) return
     document.documentElement.lang = normalized
-    document.title = metadata.pageTitle
     document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute('content', metadata.description)
     document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', metadata.shortTitle)
-    document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.setAttribute('href', normalized === 'zh-CN' ? '/manifest.zh-CN.json' : '/manifest.json')
+    document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.setAttribute('href', withBase(normalized === 'zh-CN' ? '/manifest.zh-CN.json' : '/manifest.json'))
   }
   if (typeof window !== 'undefined') window.localStorage.setItem(LOCALE_STORAGE_KEY, normalized)
 }

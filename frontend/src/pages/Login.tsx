@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { TrendingUp, Lock, Eye, EyeOff, User, Languages } from 'lucide-react'
 import { authApi } from '@panwatch/api'
-import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Input } from '@panwatch/base-ui/components/ui/input'
 import { Label } from '@panwatch/base-ui/components/ui/label'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
@@ -68,120 +66,105 @@ export default function LoginPage() {
 
   if (checking) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <span className="w-6 h-6 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+      <div className="flex min-h-dvh items-center justify-center bg-background">
+        <span className="h-5 w-5 animate-spin rounded-full border-2 border-foreground/15 border-t-foreground/70" />
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
-      <Button
+    <div className="flex min-h-dvh items-center justify-center bg-background px-5 py-12">
+      <button
         type="button"
-        variant="ghost"
-        size="sm"
-        className="fixed right-4 top-4 gap-1.5 text-xs text-muted-foreground"
+        className="fixed right-4 top-4 text-[11px] tracking-wide text-muted-foreground/70 transition-colors hover:text-foreground"
         aria-label={t('settings:language.switchAria')}
         onClick={() => void changeLocale(currentLocale === 'zh-CN' ? 'en-US' : 'zh-CN')}
       >
-        <Languages className="h-3.5 w-3.5" />
         {t('settings:language.quickSwitch')}
-      </Button>
-      <div className="w-full max-w-sm">
-        {/* Logo */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-primary flex items-center justify-center mb-4">
-            <TrendingUp className="w-8 h-8 text-white" />
-          </div>
-          <h1 className="text-2xl font-bold text-foreground">{t('common:product.name')}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{t('common:product.englishName')}</p>
-        </div>
+      </button>
 
-        {/* Form */}
-        <div className="card p-6">
-          <div className="flex items-center gap-2 mb-6">
-            <Lock className="w-5 h-5 text-primary" />
-            <h2 className="text-lg font-semibold">
-              {isSetup ? t('auth:title.setup') : t('auth:title.login')}
-            </h2>
-          </div>
-
+      <div className="w-full max-w-[340px]">
+        <div className="mb-9 border-t border-foreground/15 pt-7">
+          <h1 className="text-[15px] font-medium tracking-[0.18em] text-foreground/85">
+            {isSetup ? t('auth:title.setup') : t('auth:title.login')}
+          </h1>
           {isSetup && (
-            <p className="text-sm text-muted-foreground mb-4">
+            <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">
               {t('auth:setupHint')}
             </p>
           )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <Label htmlFor="login-username">{t('auth:fields.username')}</Label>
-              <div className="relative">
-                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  id="login-username"
-                  type="text"
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                  placeholder={t('auth:fields.usernamePlaceholder')}
-                  className="pl-10"
-                  autoFocus
-                />
-              </div>
-            </div>
-
-            <div>
-              <Label htmlFor="login-password">{isSetup ? t('auth:fields.passwordSetup') : t('auth:fields.password')}</Label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  id="login-password"
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  placeholder={isSetup ? t('auth:fields.passwordSetupPlaceholder') : t('auth:fields.passwordPlaceholder')}
-                  className="pl-10 pr-10"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? t('auth:actions.hidePassword') : t('auth:actions.showPassword')}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </Button>
-              </div>
-            </div>
-
-            {isSetup && (
-              <div>
-                <Label htmlFor="login-confirm-password">{t('auth:fields.confirmPassword')}</Label>
-                <Input
-                  id="login-confirm-password"
-                  type={showPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={e => setConfirmPassword(e.target.value)}
-                  placeholder={t('auth:fields.confirmPasswordPlaceholder')}
-                />
-              </div>
-            )}
-
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? (
-                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : isSetup ? (
-                t('auth:actions.setup')
-              ) : (
-                t('auth:actions.login')
-              )}
-            </Button>
-          </form>
         </div>
 
-        <p className="text-center text-xs text-muted-foreground mt-6">
-          {t('common:product.tagline')}
-        </p>
+        <form onSubmit={handleSubmit} className="space-y-7">
+          <div className="space-y-2">
+            <Label htmlFor="login-username" className="text-[11px] font-normal uppercase tracking-[0.12em] text-muted-foreground">
+              {t('auth:fields.username')}
+            </Label>
+            <Input
+              id="login-username"
+              type="text"
+              value={username}
+              onChange={e => setUsername(e.target.value)}
+              placeholder={t('auth:fields.usernamePlaceholder')}
+              className="h-11 rounded-none border-0 border-b border-foreground/15 bg-transparent px-0 text-[15px] shadow-none focus-visible:border-foreground/60 focus-visible:ring-0"
+              autoFocus
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="login-password" className="text-[11px] font-normal uppercase tracking-[0.12em] text-muted-foreground">
+              {isSetup ? t('auth:fields.passwordSetup') : t('auth:fields.password')}
+            </Label>
+            <div className="relative">
+              <Input
+                id="login-password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder={isSetup ? t('auth:fields.passwordSetupPlaceholder') : t('auth:fields.passwordPlaceholder')}
+                className="h-11 rounded-none border-0 border-b border-foreground/15 bg-transparent px-0 pr-16 text-[15px] shadow-none focus-visible:border-foreground/60 focus-visible:ring-0"
+              />
+              <button
+                type="button"
+                className="absolute right-0 top-1/2 -translate-y-1/2 px-1 py-2 text-[11px] tracking-wide text-muted-foreground/70 transition-colors hover:text-foreground"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? t('auth:actions.hidePassword') : t('auth:actions.showPassword')}
+              >
+                {showPassword ? t('auth:actions.hidePassword') : t('auth:actions.showPassword')}
+              </button>
+            </div>
+          </div>
+
+          {isSetup && (
+            <div className="space-y-2">
+              <Label htmlFor="login-confirm-password" className="text-[11px] font-normal uppercase tracking-[0.12em] text-muted-foreground">
+                {t('auth:fields.confirmPassword')}
+              </Label>
+              <Input
+                id="login-confirm-password"
+                type={showPassword ? 'text' : 'password'}
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                placeholder={t('auth:fields.confirmPasswordPlaceholder')}
+                className="h-11 rounded-none border-0 border-b border-foreground/15 bg-transparent px-0 text-[15px] shadow-none focus-visible:border-foreground/60 focus-visible:ring-0"
+              />
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="mt-1 w-full border border-foreground/80 py-3 text-[13px] font-medium tracking-[0.12em] text-foreground transition-colors hover:bg-foreground hover:text-background disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading ? (
+              <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-foreground/20 border-t-foreground align-middle" />
+            ) : isSetup ? (
+              t('auth:actions.setup')
+            ) : (
+              t('auth:actions.login')
+            )}
+          </button>
+        </form>
       </div>
     </div>
   )
