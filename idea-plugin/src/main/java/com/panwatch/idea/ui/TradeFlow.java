@@ -20,6 +20,7 @@ public final class TradeFlow {
     /** 插件默认用后进先出 */
     public static final String DEFAULT_METHOD = LIFO;
 
+    /** 股数是浮点累加出来的，容差用来忽略舍入残差，否则会把 0 股当成还有持仓 */
     private static final double EPS = 1e-9;
 
     public static boolean isLifo(String method) {
@@ -158,6 +159,7 @@ public final class TradeFlow {
             }
 
             double avgEntry = entryValue / entryQty;
+            // 卖出费按实际配对到的数量摊：超卖时只对已配对部分计费，剩余数量没有买入批次可配
             double exitFees = t.quantity > EPS ? t.fees * (entryQty / t.quantity) : 0d;
             double totalFees = entryFees + exitFees;
             row.pnl = (t.price - avgEntry) * entryQty - totalFees;

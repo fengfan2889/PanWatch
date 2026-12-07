@@ -18,7 +18,7 @@ public final class TokenStore {
         return ApplicationManager.getApplication().getService(TokenStore.class);
     }
 
-    /** 只在后台线程调用 */
+    /** 只在后台线程调用；双检锁避免并发刷新时多次读 PasswordSafe（慢操作） */
     public void init() {
         if (loaded) {
             return;

@@ -67,6 +67,7 @@ public class PositionPanel extends JPanel implements Disposable {
     private volatile boolean loading;
     private volatile long lastRefresh;
     private boolean accountsLoaded;
+    /** 代码设置下拉框选中项也会触发 ActionListener，用标记位挡掉，避免程序自己改值又发起一次刷新 */
     private boolean suppressAccountEvents;
     private boolean suppressCostEvents;
     private boolean dividerInitialized;
@@ -329,7 +330,7 @@ public class PositionPanel extends JPanel implements Disposable {
         }
     }
 
-    /** 鼠标是不是落在分隔条上（含 2px 容差） */
+    /** 鼠标是不是落在分隔条上；留 2px 容差，细分隔条才点得中 */
     private boolean onDivider(MouseEvent e) {
         int location = split.getDividerLocation();
         return e.getY() >= location - 2 && e.getY() <= location + split.getDividerSize() + 2;

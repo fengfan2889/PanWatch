@@ -20,6 +20,7 @@ public final class MarkdownLite {
 
         for (String raw : lines) {
             String trimmed = raw.trim();
+            // 代码围栏必须优先判断：代码块里的 # / - 不是标题或列表
             if (trimmed.startsWith("```")) {
                 if (inCode) {
                     out.append("</pre>");

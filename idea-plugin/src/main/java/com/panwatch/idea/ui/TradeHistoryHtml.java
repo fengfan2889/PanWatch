@@ -12,7 +12,8 @@ import java.util.Set;
 /**
  * 交易历史的 HTML 渲染，版式对齐 Web 端「交易历史」弹窗：
  * 顶部一排指标卡（累计盈亏 / 持仓浮盈 / 盈亏率 / 清仓次数 / 持有天数），
- * 中间买入、卖出汇总，下面按「持仓 / 历史」两段列流水，都是倒序（新的在上）。
+ * 中间买入、卖出汇总，下面按「持仓 / 交易历史」两段列流水，都是倒序（新的在上）。
+ * 持仓段是未卖掉的买入批次；交易历史段列全部流水，包含当前持仓对应的买入（标注「持仓」）。
  */
 public final class TradeHistoryHtml {
 
@@ -83,16 +84,16 @@ public final class TradeHistoryHtml {
         h.append(sideCard("卖出", HtmlTheme.down(), stats.sellCount, stats.sellAvg, stats.sellQty, stats.sellAmount, 50));
         h.append("</tr></table>");
 
-        // ---------- 分持仓 / 历史，都倒序 ----------
+        // ---------- 分持仓 / 交易历史，都倒序 ----------
+        // 持仓段只列未卖掉的买入批次；交易历史段列全部流水（含当前持仓的买入），
+        // 和 Web 端一致：同一笔持仓买入会同时出现在两段里。
         List<TradeFlow.Row> openRows = new ArrayList<>();
-        List<TradeFlow.Row> historyRows = new ArrayList<>();
         for (TradeFlow.Row row : flow.rows) {
             if (row.open) {
                 openRows.add(row);
-            } else {
-                historyRows.add(row);
             }
         }
+        List<TradeFlow.Row> historyRows = new ArrayList<>(flow.rows);
         Collections.reverse(openRows);
         Collections.reverse(historyRows);
 
@@ -150,8 +151,9 @@ public final class TradeHistoryHtml {
         }
 
         if (!historyRows.isEmpty()) {
-            h.append(sectionTitle("历史",
-                    historyRows.size() + " 笔 · 已实现 " + UiUtils.signedAmount(stats.realized)));
+            h.append(sectionTitle("交易历史",
+                    historyRows.size() + " 笔 · 含持仓买入 " + openRows.size() + " 笔 · 已实现 "
+                            + UiUtils.signedAmount(stats.realized)));
 
             h.append("<table width='100%' cellspacing='0' cellpadding='3'>");
             h.append("<tr bgcolor='").append(HtmlTheme.header()).append("'>");
@@ -171,7 +173,11 @@ public final class TradeHistoryHtml {
                 h.append("<td>").append(HtmlTheme.mutedSmall(TradeFlow.day(t.tradeDate))).append("</td>");
 
                 h.append("<td><font color='").append(t.isBuy() ? HtmlTheme.up() : HtmlTheme.down()).append("'>")
-                        .append(t.isBuy() ? "买入" : "卖出").append("</font></td>");
+                        .append(t.isBuy() ? "买入" : "卖出").append("</font>");
+                if (row.open) {
+                    h.append(" ").append(HtmlTheme.mutedSmall("持仓"));
+                }
+                h.append("</td>");
 
                 h.append("<td align='right'>").append(UiUtils.price(t.price)).append("</td>");
                 h.append("<td align='right'>").append(UiUtils.qty(t.quantity)).append("</td>");

@@ -154,6 +154,7 @@ public final class DetailPane extends JPanel {
         if (historyTxs == null || position == null) {
             return;
         }
+        // setText 会把滚动条重置到顶部；点行高亮只是重绘，得把位置还原，否则每次点击都跳回开头
         int scrollValue = scroll.getVerticalScrollBar().getValue();
         content.setText(TradeHistoryHtml.build(position, historyTxs, selectedTxId,
                 PanWatchSettings.getInstance().getCostMethod()));

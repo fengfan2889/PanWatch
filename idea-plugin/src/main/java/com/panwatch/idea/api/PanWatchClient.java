@@ -299,6 +299,7 @@ public final class PanWatchClient {
             throw new ApiException(status, "bad_response", "无法解析响应（HTTP " + status + "）");
         }
 
+        // 登录等非业务接口只有 code 字段、没有 success；兼容两种响应包，避免误判为失败
         boolean success = root.has("success")
                 ? optBool(root, "success")
                 : status >= 200 && status < 300 && optInt(root, "code", 0) == 0;
