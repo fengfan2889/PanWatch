@@ -1,0 +1,53 @@
+package com.panwatch.idea.api;
+
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.components.Service;
+
+/**
+ * token 的内存缓存。
+ * PasswordSafe 属于慢操作，不能在 EDT 上读写，所以 UI 只读这里的 volatile 字段，
+ * 真正的加载/落盘都在后台线程完成。
+ */
+@Service(Service.Level.APP)
+public final class TokenStore {
+
+    private volatile String token;
+    private volatile boolean loaded;
+
+    public static TokenStore getInstance() {
+        return ApplicationManager.getApplication().getService(TokenStore.class);
+    }
+
+    /** 只在后台线程调用 */
+    public void init() {
+        if (loaded) {
+            return;
+        }
+        synchronized (this) {
+            if (loaded) {
+                return;
+            }
+            token = Credentials.getToken();
+            loaded = true;
+        }
+    }
+
+    /** EDT 可安全调用 */
+    public String get() {
+        return token;
+    }
+
+    /** 只在后台线程调用 */
+    public void set(String newToken) {
+        token = newToken;
+        loaded = true;
+        Credentials.setToken(newToken);
+    }
+
+    /** 只在后台线程调用 */
+    public void clear() {
+        token = null;
+        loaded = true;
+        Credentials.clearToken();
+    }
+}

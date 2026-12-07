@@ -1,0 +1,20 @@
+<idea-plugin>
+    <id>com.panwatch.idea</id>
+    <name>PanWatch</name>
+    <vendor>fengfan</vendor>
+    <description><![CDATA[
+        自用持仓面板：持仓表格、点代码看交易历史、点名称看 AI 分析。
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="PanWatch"
+                    anchor="right"
+                    factoryClass="com.panwatch.idea.PanWatchToolWindowFactory"/>
+        <applicationConfigurable parentId="tools"
+                                 id="com.panwatch.idea.settings"
+                                 displayName="PanWatch"
+                                 implementation="com.panwatch.idea.PanWatchConfigurable"/>
+    </extensions>
+</idea-plugin>
