@@ -105,12 +105,49 @@ const timeOf = (s: string | null | undefined) => {
   return time && time !== '00:00' ? `${day} ${time}` : day
 }
 
+export type TradeChartMarker = {
+  date: string
+  direction: 'buy' | 'sell' | 'both'
+  count: number
+  pnl: number | null
+}
+
+type TradeMarkerRow = { date: string; direction: 'buy' | 'sell'; pnl?: number | null }
+
+/** 按日期聚合买卖笔数；同日既有买又有卖时归一成 T，并按当日已实现盈亏给出涨跌着色依据。 */
+export function buildTradeChartMarkers(rows: TradeMarkerRow[]): TradeChartMarker[] {
+  const byDate = new Map<string, { buy: number; sell: number; pnl: number; hasPnl: boolean }>()
+  for (const row of rows) {
+    // 券商流水带时分秒；做T按交易日判断，不能按完整时间戳分组
+    const date = dayOf(row.date)
+    const cur = byDate.get(date) || { buy: 0, sell: 0, pnl: 0, hasPnl: false }
+    cur[row.direction] += 1
+    // 只有卖出行带配对盈亏；同一天多笔卖出按代数和视为当日做T结果
+    if (typeof row.pnl === 'number' && Number.isFinite(row.pnl)) {
+      cur.pnl += row.pnl
+      cur.hasPnl = true
+    }
+    byDate.set(date, cur)
+  }
+  return [...byDate.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([date, { buy, sell, pnl, hasPnl }]) => ({
+      date,
+      direction: buy > 0 && sell > 0 ? 'both' as const : buy > 0 ? 'buy' as const : 'sell' as const,
+      count: buy + sell,
+      pnl: hasPnl ? pnl : null,
+    }))
+}
+
 const OPEN_TOP_REF = 'open-top'   // 置顶那份持仓区块的 ref 前缀
 const RAIL_W = 26                 // 左侧连线轨道宽度
 const DOT_X = 15                  // 圆点横坐标
 
 const MARK_BUY = '#e11d48'        // 买：红
 const MARK_SELL = '#2563eb'       // 卖：蓝
+const MARK_UP = '#e11d48'         // A股涨：红
+const MARK_DOWN = '#16a34a'       // A股跌：绿
+const MARK_BOTH = '#a855f7'       // 当日买卖但无盈亏数据：中性紫
 
 /** 费用分项展示顺序（与券商流水列顺序一致）+ 对应文案 key */
 const FEE_ORDER: [keyof FeeDetail, string][] = [
@@ -211,10 +248,11 @@ const matchFlow = (txs: Tx[], method: 'fifo' | 'lifo') => {
  */
 function PriceChart({ points, markers }: {
   points: { date: string; value: number }[]
-  markers: { date: string; direction: 'buy' | 'sell'; count: number }[]
+  markers: TradeChartMarker[]
 }) {
   const { t } = useTranslation('configuration')
-  const tt = (key: string) => (t as unknown as (k: string) => string)(`stocksPage.messages.${key}`)
+  const tt = (key: string, options?: Record<string, unknown>) =>
+    (t as unknown as (k: string, o?: Record<string, unknown>) => string)(`stocksPage.messages.${key}`, options)
 
   const boxRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
@@ -406,20 +444,37 @@ function PriceChart({ points, markers }: {
 
           <path d={geom.path} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.4} strokeLinejoin="round" />
 
-          {/* 买卖点 */}
-          {geom.marks.map((m, i) => (
-            <g key={`${m.date}-${m.direction}-${i}`}>
-              <circle cx={m.cx} cy={m.cy} r={7.5} fill={m.direction === 'buy' ? MARK_BUY : MARK_SELL} />
-              <text x={m.cx} y={m.cy + 3.2} textAnchor="middle" className="fill-white text-[9px] font-semibold">
-                {m.direction === 'buy' ? 'B' : 'S'}
-              </text>
-              {m.count > 1 && (
-                <text x={m.cx} y={m.cy - 11} textAnchor="middle" className="fill-muted-foreground text-[8px]">
-                  ×{m.count}
+          {/* 买卖点；同日买卖用 T 合并标记 */}
+          {geom.marks.map((m, i) => {
+            const color = m.direction === 'buy'
+              ? MARK_BUY
+              : m.direction === 'sell'
+                ? MARK_SELL
+                : m.pnl != null && m.pnl > 0
+                  ? MARK_UP
+                  : m.pnl != null && m.pnl < 0
+                    ? MARK_DOWN
+                    : MARK_BOTH
+            const label = m.direction === 'buy' ? 'B' : m.direction === 'sell' ? 'S' : 'T'
+            return (
+              <g key={`${m.date}-${m.direction}-${i}`}>
+                <title>
+                  {m.direction === 'both'
+                    ? tt('tradeHistoryDayTradeHintPnl', { pnl: m.pnl == null ? '--' : fmt(m.pnl, 2) })
+                    : `${dayOf(m.date)} ${tt(m.direction === 'buy' ? 'tradeHistoryBuy' : 'tradeHistorySell')} ×${m.count}`}
+                </title>
+                <circle cx={m.cx} cy={m.cy} r={7.5} fill={color} />
+                <text x={m.cx} y={m.cy + 3.2} textAnchor="middle" className="fill-white text-[9px] font-semibold">
+                  {label}
                 </text>
-              )}
-            </g>
-          ))}
+                {m.count > 1 && (
+                  <text x={m.cx} y={m.cy - 11} textAnchor="middle" className="fill-muted-foreground text-[8px]">
+                    ×{m.count}
+                  </text>
+                )}
+              </g>
+            )
+          })}
 
           {/* 可见区间首尾日期 */}
           <text x={PAD_L} y={H - 5} className="fill-muted-foreground text-[9px]">{dayOf(points[geom.start]?.date)}</text>
@@ -897,17 +952,8 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRe
     return [...byDate.entries()].map(([date, v]) => ({ date, value: v.sum / v.n }))
   }, [klines, flow.rows])
 
-  /** 买卖点：同一天同方向合并 */
-  const chartMarkers = useMemo(() => {
-    const map = new Map<string, { date: string; direction: 'buy' | 'sell'; count: number }>()
-    for (const r of flow.rows) {
-      const key = `${r.date}-${r.direction}`
-      const cur = map.get(key)
-      if (cur) cur.count += 1
-      else map.set(key, { date: r.date, direction: r.direction, count: 1 })
-    }
-    return [...map.values()]
-  }, [flow.rows])
+  /** 买卖点：同日买卖合并为 T，同方向合并计数 */
+  const chartMarkers = useMemo(() => buildTradeChartMarkers(flow.rows), [flow.rows])
 
   /**
    * 量出每行的位置，画连线。
@@ -1335,6 +1381,12 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRe
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: MARK_SELL }} />S {tt('tradeHistorySell')}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-full"
+                        style={{ background: `linear-gradient(90deg, ${MARK_UP} 0 50%, ${MARK_DOWN} 50% 100%)` }}
+                      />T {tt('tradeHistoryDayTrade')}
                     </span>
                   </div>
                   <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
