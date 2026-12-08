@@ -956,9 +956,18 @@ def _render_single_indicator(indicator: str, symbol: str) -> str:
     if "macd" in ind:
         dif, dea, hist = _g("macd_dif"), _g("macd_dea"), _g("macd_hist")
         cross = _g("macd_cross") or ""
+        alignment = _g("macd_alignment") or ""
+        hist_trend = _g("macd_hist_trend") or ""
+        hist_reversal = _g("macd_hist_reversal") or ""
         lines.append(f"- DIF: {dif} | DEA: {dea} | Hist: {hist}")
         if cross:
             lines.append(f"- Latest cross: {cross}")
+        if alignment:
+            lines.append(f"- Alignment: {alignment}")
+        if hist_trend:
+            lines.append(f"- MACD histogram trend: {hist_trend}")
+        if hist_reversal:
+            lines.append(f"- MACD histogram reversal: {hist_reversal}")
         handled = True
     if "rsi" in ind:
         lines.append(f"- RSI(6): {_g('rsi6')} | RSI(12): {_g('rsi12')} | RSI(24): {_g('rsi24')}")
@@ -997,7 +1006,8 @@ def _render_single_indicator(indicator: str, symbol: str) -> str:
         lines.append("(indicator name not specifically recognized — returning full snapshot)")
         for attr in (
             "ma5", "ma10", "ma20", "ma60",
-            "macd_dif", "macd_dea", "macd_hist", "macd_cross",
+            "macd_dif", "macd_dea", "macd_hist", "macd_cross", "macd_alignment",
+            "macd_hist_trend", "macd_hist_reversal",
             "rsi6", "rsi12", "rsi24", "rsi_status",
             "kdj_k", "kdj_d", "kdj_j", "kdj_status",
             "boll_upper", "boll_mid", "boll_lower", "boll_status",

@@ -49,12 +49,17 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
   if (s.macd_status?.includes('死叉')) {
     addItem('macdDeath', -2, 'macdDeath')
   }
-  if (s.macd_hist != null) {
-    if (s.macd_hist > 0.0) {
-      addItem('macdPositive', 1)
-    } else if (s.macd_hist < 0.0) {
-      addItem('macdNegative', -1)
-    }
+  // MACD柱体按方向评分：负值区上行仍加分，正值区下行仍减分
+  if (s.macd_hist_trend === '上行') {
+    addItem('macdHistUp', 1)
+  } else if (s.macd_hist_trend === '下行') {
+    addItem('macdHistDown', -1)
+  }
+  // 上行反转是见顶回落，下行反转是见底回升
+  if (s.macd_hist_reversal === '上行反转') {
+    addItem('macdHistReversalUp', -1)
+  } else if (s.macd_hist_reversal === '下行反转') {
+    addItem('macdHistReversalDown', 1)
   }
 
   // RSI

@@ -74,7 +74,7 @@ def inspect_changes(key, pack, positions, now, agent, *, event_only=True):
         old_vr is None or old_vr < agent.volume_alert_ratio or vr - old_vr >= .5
     ):
         technical.append("volume_change")
-    signature = {k: tech.get(k) for k in ("trend", "macd_status", "rsi_status", "kdj_status", "boll_status", "kline_pattern")}
+    signature = {k: tech.get(k) for k in ("trend", "macd_status", "macd_hist_trend", "macd_hist_reversal", "rsi_status", "kdj_status", "boll_status", "kline_pattern")}
     if previous.get("technical") and signature != previous["technical"]:
         technical.append("technical_state_changed")
     for level, reason in (("support", "support_broken"), ("resistance", "resistance_broken")):

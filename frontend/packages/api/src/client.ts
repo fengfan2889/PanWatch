@@ -186,12 +186,20 @@ export interface ApiRequestOptions extends RequestInit {
   timeoutMs?: number
 }
 
+/** 反向代理只放行 GET/POST，写请求统一用 POST + 覆盖头由后端还原 */
+const METHOD_OVERRIDE = new Set(['PUT', 'PATCH', 'DELETE'])
+
 export async function fetchAPI<T>(path: string, options?: ApiRequestOptions): Promise<T> {
   const headers: Record<string, string> = {}
 
   const token = getToken()
   if (token) {
     headers['Authorization'] = `Bearer ${token}`
+  }
+
+  const rawMethod = (options?.method || 'GET').toUpperCase()
+  if (METHOD_OVERRIDE.has(rawMethod)) {
+    headers['X-HTTP-Method-Override'] = rawMethod
   }
 
   // FormData 要由浏览器自动补 multipart boundary，手动设 JSON 会让上传解析失败
@@ -217,6 +225,7 @@ export async function fetchAPI<T>(path: string, options?: ApiRequestOptions): Pr
     const { timeoutMs: _timeoutMs, ...requestOptions } = options || {}
     const res = await fetch(`${API_BASE}${path}`, {
       ...requestOptions,
+      method: METHOD_OVERRIDE.has(rawMethod) ? 'POST' : (options?.method || 'GET'),
       headers: {
         ...headers,
         ...(requestOptions.headers as Record<string, string> | undefined),

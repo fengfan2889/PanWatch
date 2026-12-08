@@ -157,14 +157,22 @@ async def fetch_realtime_context(symbol: str, market: str, *, quotes=None) -> st
 async def fetch_technical_context(symbol: str, market: str) -> str:
     """Return a compact technical summary; failures degrade to an empty context."""
     try:
-        from src.modules.market.data_collector import DataCollector
+        # 技术摘要直接走 KlineCollector；DataCollector 并没有 get_kline_summary，
+        # 旧调用会在导入阶段抛异常并被吞掉，导致助手永远拿不到技术面上下文。
+        from src.platform.marketdata.collectors.kline_collector import KlineCollector
+        from src.platform.marketdata.models import MarketCode
 
-        summary = await asyncio.to_thread(DataCollector().get_kline_summary, symbol, market)
+        summary = await asyncio.to_thread(
+            KlineCollector(MarketCode(market)).get_kline_summary, symbol
+        )
         if not summary or summary.get("error"):
             return ""
-        data = summary.get("summary", {})
+        # KlineCollector 返回扁平摘要；API 层再包一层 summary，两种都要兼容
+        data = summary.get("summary") if isinstance(summary.get("summary"), dict) else summary
         return (
             f"技术面：趋势 {data.get('trend', '--')}，MACD {data.get('macd_status', '--')}，"
+            f"MACD柱体 {data.get('macd_hist_trend') or '--'}"
+            f"（反转 {data.get('macd_hist_reversal') or '--'}），"
             f"RSI {data.get('rsi_14', '--')}，支撑位 {data.get('support_level', '--')}，"
             f"压力位 {data.get('resistance_level', '--')}"
         )

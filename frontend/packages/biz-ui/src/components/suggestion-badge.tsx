@@ -37,6 +37,9 @@ export interface KlineSummary {
   macd_status: string
   macd_cross?: string
   macd_cross_days?: number
+  macd_alignment?: string | null
+  macd_hist_trend?: '上行' | '下行' | '持平' | null
+  macd_hist_reversal?: '上行反转' | '下行反转' | null
   recent_5_up: number
   change_5d: number | null
   change_20d: number | null

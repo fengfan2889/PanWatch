@@ -19,7 +19,10 @@ export interface KlineSummaryData {
   macd_status?: string
   macd_cross?: string | null
   macd_cross_days?: number | null
+  macd_alignment?: string | null
   macd_hist?: number | null
+  macd_hist_trend?: '上行' | '下行' | '持平' | null
+  macd_hist_reversal?: '上行反转' | '下行反转' | null
   rsi6?: number | null
   rsi_status?: string
   kdj_k?: number | null
@@ -90,10 +93,10 @@ function buildLocalizedSuggestion(s: KlineSummaryData, holding: boolean | undefi
   else if (s.trend?.includes('空头')) add('trendBear', -2)
   if (s.macd_status?.includes('金叉')) add('macdGolden', 2)
   if (s.macd_status?.includes('死叉')) add('macdDeath', -2)
-  if (typeof s.macd_hist === 'number') {
-    const statusKey = s.macd_hist > 0 ? 'positive' : s.macd_hist < 0 ? 'negative' : 'neutral'
-    add('macdHist', s.macd_hist > 0 ? 1 : s.macd_hist < 0 ? -1 : 0, { status: tr(`statuses.${statusKey}`) })
-  }
+  if (s.macd_hist_trend === '上行') add('macdHistUp', 1)
+  else if (s.macd_hist_trend === '下行') add('macdHistDown', -1)
+  if (s.macd_hist_reversal === '上行反转') add('macdHistReversalUp', -1)
+  else if (s.macd_hist_reversal === '下行反转') add('macdHistReversalDown', 1)
   if (s.rsi_status?.includes('超卖')) add('rsiOversold', 1)
   else if (s.rsi_status?.includes('偏强')) add('rsiStrong', 1)
   else if (s.rsi_status?.includes('超买')) add('rsiOverbought', -1)
@@ -160,7 +163,7 @@ export function KlineSummaryDialog({
   const handleAskAI = useCallback(() => {
     if (!effectiveSummary) return
     const s = effectiveSummary
-    const indicators = [s.trend, s.macd_status, s.rsi_status, s.kdj_status, s.boll_status, s.volume_trend]
+    const indicators = [s.trend, s.macd_status, s.macd_hist_trend, s.macd_hist_reversal, s.rsi_status, s.kdj_status, s.boll_status, s.volume_trend]
       .filter(Boolean)
       .map((value) => localizeTechnicalStatus(value, tr))
       .join(', ')

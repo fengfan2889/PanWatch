@@ -105,6 +105,9 @@ def _technical_mt():
     t.macd_dea = 6.20
     t.macd_hist = 2.30
     t.macd_cross = "金叉"
+    t.macd_alignment = "DIF在DEA上方"
+    t.macd_hist_trend = "下行"
+    t.macd_hist_reversal = "上行反转"
     t.rsi6 = 65.0
     t.rsi12 = 60.0
     t.rsi24 = 55.0
@@ -166,6 +169,9 @@ def test_get_indicators_macd_returns_macd_values_only():
     assert "MACD" in result
     assert "8.5" in result  # DIF
     assert "金叉" in result
+    assert "Alignment: DIF在DEA上方" in result
+    assert "MACD histogram trend: 下行" in result
+    assert "MACD histogram reversal: 上行反转" in result
     # 不应该是完整 K 线 CSV(那是 5008 字)
     assert len(result) < 1000
 

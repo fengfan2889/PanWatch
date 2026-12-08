@@ -37,6 +37,9 @@ type HoverTipRow = {
   macd: number | null
   signal: number | null
   rsi6: number | null
+  kdjK: number | null
+  kdjD: number | null
+  kdjJ: number | null
 }
 
 type HoverTip = {
@@ -133,6 +136,33 @@ function computeRsi(closes: number[], period = 6): Array<number | null> {
   return out
 }
 
+export function computeKdj(klines: KlineItem[], n = 9, m1 = 3, m2 = 3) {
+  const k: Array<number | null> = new Array(klines.length).fill(null)
+  const d: Array<number | null> = new Array(klines.length).fill(null)
+  const j: Array<number | null> = new Array(klines.length).fill(null)
+  if (klines.length < n) return { k, d, j }
+
+  for (let i = n - 1; i < klines.length; i++) {
+    let highest = -Infinity
+    let lowest = Infinity
+    for (let p = i - n + 1; p <= i; p++) {
+      highest = Math.max(highest, klines[p].high)
+      lowest = Math.min(lowest, klines[p].low)
+    }
+    const close = klines[i].close
+    const rsv = highest === lowest ? 50 : ((close - lowest) / (highest - lowest)) * 100
+    // 与后端 _calculate_kdj 一致：首根 K/D 从 50 起步，之后按 2/3、1/3 平滑
+    const prevK = i === n - 1 ? 50 : (k[i - 1] as number)
+    const prevD = i === n - 1 ? 50 : (d[i - 1] as number)
+    const curK = ((m1 - 1) * prevK + rsv) / m1
+    const curD = ((m2 - 1) * prevD + curK) / m2
+    k[i] = curK
+    d[i] = curD
+    j[i] = 3 * curK - 2 * curD
+  }
+  return { k, d, j }
+}
+
 function getLW() {
   return (window as any)?.LightweightCharts || null
 }
@@ -173,6 +203,7 @@ export default function InteractiveKline(props: {
   const [error, setError] = useState<string>('')
   const [data, setData] = useState<KlineItem[]>([])
   const [showRsi, setShowRsi] = useState(true)
+  const [showKdj, setShowKdj] = useState(true)
   const [hoverTip, setHoverTip] = useState<HoverTip>({ visible: false, x: 0, y: 0, row: null })
 
   const fixedDays = useMemo(() => {
@@ -187,6 +218,8 @@ export default function InteractiveKline(props: {
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const macdRef = useRef<HTMLDivElement | null>(null)
+  const rsiRef = useRef<HTMLDivElement | null>(null)
+  const kdjRef = useRef<HTMLDivElement | null>(null)
 
   const load = async () => {
     if (!props.symbol) return
@@ -273,7 +306,8 @@ export default function InteractiveKline(props: {
     const volMa10 = sma(volRaw, 10)
     const macd = computeMacd(closes)
     const rsi6 = computeRsi(closes, 6)
-    return { klines, candles, volumes, ma5, ma10, ma20, volMa5, volMa10, macd, rsi6 }
+    const kdj = computeKdj(klines)
+    return { klines, candles, volumes, ma5, ma10, ma20, volMa5, volMa10, macd, rsi6, kdj }
   }, [data, palette])
 
   const latestMetrics = useMemo(() => {
@@ -308,6 +342,8 @@ export default function InteractiveKline(props: {
 
     container.innerHTML = ''
     if (macdEl) macdEl.innerHTML = ''
+    if (rsiRef.current) rsiRef.current.innerHTML = ''
+    if (kdjRef.current) kdjRef.current.innerHTML = ''
 
     const rootStyle = getComputedStyle(document.documentElement)
     const bg = rootStyle.getPropertyValue('--card').trim()
@@ -380,6 +416,7 @@ export default function InteractiveKline(props: {
     // MACD chart
     let macdChart: any = null
     let rsiChart: any = null
+    let kdjChart: any = null
     if (macdEl) {
       macdChart = LW.createChart(macdEl, {
         width: macdEl.clientWidth,
@@ -432,12 +469,9 @@ export default function InteractiveKline(props: {
     }
 
     // RSI chart
-    if (showRsi && macdEl) {
-      const rsiRoot = document.createElement('div')
-      rsiRoot.className = 'mt-2'
-      macdEl.parentElement?.appendChild(rsiRoot)
-      rsiChart = LW.createChart(rsiRoot, {
-        width: macdEl.clientWidth,
+    if (showRsi && rsiRef.current) {
+      rsiChart = LW.createChart(rsiRef.current, {
+        width: rsiRef.current.clientWidth,
         height: 110,
         layout: {
           background: { color: `hsl(${bg})` },
@@ -462,10 +496,44 @@ export default function InteractiveKline(props: {
       rsiLine.createPriceLine?.({ price: 30, color: 'rgba(16,185,129,0.45)', lineWidth: 1, lineStyle: 2, title: '30' })
     }
 
+    // KDJ chart
+    if (showKdj && kdjRef.current) {
+      kdjChart = LW.createChart(kdjRef.current, {
+        width: kdjRef.current.clientWidth,
+        height: 110,
+        layout: {
+          background: { color: `hsl(${bg})` },
+          textColor: `hsl(${fg} / 0.75)`,
+        },
+        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.15, bottom: 0.1 } },
+        timeScale: { borderVisible: false, visible: false },
+        grid: {
+          vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
+          horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
+        },
+      })
+      const kLine = addLine(kdjChart, LW, { color: 'rgba(99, 102, 241, 0.9)', lineWidth: 2 })
+      const dLine = addLine(kdjChart, LW, { color: 'rgba(245, 158, 11, 0.9)', lineWidth: 2 })
+      const jLine = addLine(kdjChart, LW, { color: 'rgba(14, 165, 233, 0.9)', lineWidth: 2 })
+      const mapKdj = (values: Array<number | null>) =>
+        series.klines
+          .map((k, i) => {
+            const v = values[i]
+            return v == null ? null : { time: parseBusinessDay(k.date) as BusinessDay, value: v }
+          })
+          .filter(Boolean)
+      kLine.setData(mapKdj(series.kdj.k) as any)
+      dLine.setData(mapKdj(series.kdj.d) as any)
+      jLine.setData(mapKdj(series.kdj.j) as any)
+      kLine.createPriceLine?.({ price: 80, color: 'rgba(239,68,68,0.45)', lineWidth: 1, lineStyle: 2, title: '80' })
+      kLine.createPriceLine?.({ price: 20, color: 'rgba(16,185,129,0.45)', lineWidth: 1, lineStyle: 2, title: '20' })
+    }
+
     const sync = (range: any) => {
       try {
         macdChart?.timeScale().setVisibleRange(range)
         rsiChart?.timeScale().setVisibleRange(range)
+        kdjChart?.timeScale().setVisibleRange(range)
       } catch {
         // ignore
       }
@@ -495,7 +563,7 @@ export default function InteractiveKline(props: {
 
       const k = series.klines[idx]
       const tooltipWidth = 280
-      const tooltipHeight = 152
+      const tooltipHeight = 190
       let x = point.x + 12
       let y = point.y + 12
       if (x + tooltipWidth > container.clientWidth - 6) x = point.x - tooltipWidth - 12
@@ -519,6 +587,9 @@ export default function InteractiveKline(props: {
           macd: series.macd.macd[idx],
           signal: series.macd.signal[idx],
           rsi6: series.rsi6[idx],
+          kdjK: series.kdj.k[idx],
+          kdjD: series.kdj.d[idx],
+          kdjJ: series.kdj.j[idx],
         },
       })
     })
@@ -526,10 +597,13 @@ export default function InteractiveKline(props: {
     const ro = new ResizeObserver(() => {
       chart.applyOptions({ width: container.clientWidth })
       if (macdEl) macdChart?.applyOptions({ width: macdEl.clientWidth })
-      if (macdEl && rsiChart) rsiChart?.applyOptions({ width: macdEl.clientWidth })
+      if (rsiRef.current && rsiChart) rsiChart.applyOptions({ width: rsiRef.current.clientWidth })
+      if (kdjRef.current && kdjChart) kdjChart.applyOptions({ width: kdjRef.current.clientWidth })
     })
     ro.observe(container)
     if (macdEl) ro.observe(macdEl)
+    if (rsiRef.current) ro.observe(rsiRef.current)
+    if (kdjRef.current) ro.observe(kdjRef.current)
 
     const total = series.candles.length
     const from = Math.max(0, total - defaultBars)
@@ -552,8 +626,13 @@ export default function InteractiveKline(props: {
       } catch {
         // ignore
       }
+      try {
+        kdjChart?.remove()
+      } catch {
+        // ignore
+      }
     }
-  }, [series, lwReady, showRsi, indexByDate, interval, palette])
+  }, [series, lwReady, showRsi, showKdj, indexByDate, interval, palette])
 
   return (
     <div className="card p-4 md:p-5">
@@ -562,6 +641,9 @@ export default function InteractiveKline(props: {
         <div className="flex items-center gap-2 flex-wrap">
           <Button variant={showRsi ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowRsi(v => !v)}>
             {tr('rsi')}
+          </Button>
+          <Button variant={showKdj ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowKdj(v => !v)}>
+            {tr('kdj')}
           </Button>
           <div className="inline-flex rounded-lg border border-border/60 bg-accent/20 p-0.5">
             {([
@@ -645,13 +727,16 @@ export default function InteractiveKline(props: {
               <span>{tr('hover.macd')} <span className="font-mono text-foreground">{hoverTip.row.macd != null ? hoverTip.row.macd.toFixed(3) : '--'}</span></span>
               <span>{tr('hover.signal')} <span className="font-mono text-foreground">{hoverTip.row.signal != null ? hoverTip.row.signal.toFixed(3) : '--'}</span></span>
               <span>{tr('hover.rsi')} <span className="font-mono text-foreground">{hoverTip.row.rsi6 != null ? hoverTip.row.rsi6.toFixed(1) : '--'}</span></span>
+              <span>{tr('hover.k')} <span className="font-mono text-foreground">{hoverTip.row.kdjK != null ? hoverTip.row.kdjK.toFixed(1) : '--'}</span></span>
+              <span>{tr('hover.d')} <span className="font-mono text-foreground">{hoverTip.row.kdjD != null ? hoverTip.row.kdjD.toFixed(1) : '--'}</span></span>
+              <span>{tr('hover.j')} <span className="font-mono text-foreground">{hoverTip.row.kdjJ != null ? hoverTip.row.kdjJ.toFixed(1) : '--'}</span></span>
             </div>
           </div>
         ) : null}
       </div>
       <div className="mt-3 grid grid-cols-1 gap-3">
         <div>
-          <div className="text-[11px] text-muted-foreground mb-1">{tr('momentum', { rsi: showRsi ? tr('momentumRsi') : '' })}</div>
+          <div className="text-[11px] text-muted-foreground mb-1">{tr('momentum', { rsi: showRsi ? tr('momentumRsi') : '', kdj: showKdj ? tr('momentumKdj') : '' })}</div>
           <div className="text-[11px] text-muted-foreground mb-2 rounded-lg bg-accent/15 border border-border/40 px-2.5 py-1.5">
             {tr('help')}
           </div>
@@ -660,7 +745,15 @@ export default function InteractiveKline(props: {
               <div className="h-full w-full bg-accent/20" />
             </div>
           ) : (
-            <div ref={macdRef} className="w-full h-[150px] rounded-xl overflow-hidden border border-border/50" />
+            <>
+              <div ref={macdRef} className="w-full h-[150px] rounded-xl overflow-hidden border border-border/50" />
+              {showRsi && (
+                <div ref={rsiRef} className="mt-2 w-full h-[110px] rounded-xl overflow-hidden border border-border/50" />
+              )}
+              {showKdj && (
+                <div ref={kdjRef} className="mt-2 w-full h-[110px] rounded-xl overflow-hidden border border-border/50" />
+              )}
+            </>
           )}
         </div>
       </div>

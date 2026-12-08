@@ -123,8 +123,11 @@ class TechnicalIndicators:
     macd_dif: float | None = None
     macd_dea: float | None = None
     macd_hist: float | None = None
-    macd_cross: str | None = None  # 金叉/死叉
-    macd_cross_days: int | None = None  # 距离上次交叉天数
+    macd_cross: str | None = None  # 仅交叉事件窗口内为金叉/死叉，不再表示长期状态
+    macd_cross_days: int | None = None  # 距离最近一次交叉的交易日数，交叉当日计为 1
+    macd_alignment: str | None = None  # DIF在DEA上方/下方，窗口外的状态描述
+    macd_hist_trend: str | None = None  # MACD柱体最近 3 日方向：上行/下行/持平
+    macd_hist_reversal: str | None = None  # MACD柱体最近 5 日局部反转
     # RSI
     rsi6: float | None = None
     rsi12: float | None = None
@@ -394,6 +397,87 @@ def _find_cross_days(
     return None
 
 
+def _detect_cross_within_window(
+    dif: list[float], dea: list[float], window: int = 2
+) -> tuple[str | None, int | None]:
+    """判断最新一根 K 线是否仍处在交叉事件窗口内。
+
+    金叉 / 死叉只在 DIF 真正穿越 DEA 时成立，交叉当日及之后 window 根 K 线
+    算作窗口；窗口外返回 None，避免长期状态被反复当成新信号。
+    天数沿用 _find_cross_days 的口径：交叉当日为 1，之后每根 +1。
+
+    Args:
+        dif: DIF 序列，按时间从旧到新排列。
+        dea: DEA 序列，与 dif 等长。
+        window: 交叉后继续计入信号的交易日数，默认 2。
+    Returns:
+        (交叉类型, 距今交易日数)。无交叉时两项均为 None；
+        最近交叉在窗口外时交叉类型为 None、天数仍有值。
+    """
+    if len(dif) < 2 or len(dea) < 2:
+        return None, None
+
+    for i in range(len(dif) - 2, -1, -1):
+        golden = dif[i] <= dea[i] and dif[i + 1] > dea[i + 1]
+        death = dif[i] >= dea[i] and dif[i + 1] < dea[i + 1]
+        if not (golden or death):
+            continue
+        days = len(dif) - 1 - i
+        kind = "金叉" if golden else "死叉"
+        return (kind, days) if days - 1 <= window else (None, days)
+
+    return None, None
+
+
+def _hist_trend(hist: list[float], lookback: int = 3) -> str | None:
+    """按最近三根 MACD柱体判定严格趋势方向。
+
+    只看数值增减，不看零轴位置：负值区递增同样是上行，正值区递减同样是下行。
+    相等或非严格单调归为持平，数据不足返回 None。
+
+    Args:
+        hist: MACD柱体序列，按时间从旧到新排列。
+        lookback: 参与判断的交易日数，默认 3。
+    Returns:
+        "上行"、"下行"、"持平"，数据不足时为 None。
+    """
+    if lookback < 2 or len(hist) < lookback:
+        return None
+    values = hist[-lookback:]
+    if all(b > a for a, b in zip(values, values[1:])):
+        return "上行"
+    if all(b < a for a, b in zip(values, values[1:])):
+        return "下行"
+    return "持平"
+
+
+def _hist_reversal(hist: list[float], window: int = 5) -> str | None:
+    """按最近五根 MACD柱体识别严格的两上两下 / 两下两上局部反转。
+
+    这是柱体自身的局部形态，不比较价格是否创新高/新低，因此不等同于
+    顶部背离或底部背离。任一相邻相等都不构成反转。
+
+    Args:
+        hist: MACD柱体序列，按时间从旧到新排列。
+        window: 参与判断的交易日数，默认 5。
+    Returns:
+        "上行反转"（局部顶）、"下行反转"（局部底），不成立时为 None。
+    """
+    if window < 5 or window % 2 == 0 or len(hist) < window:
+        return None
+    values = hist[-window:]
+    center = window // 2
+    rising = all(b > a for a, b in zip(values[: center + 1], values[1 : center + 1]))
+    falling = all(b < a for a, b in zip(values[center:], values[center + 1 :]))
+    if rising and falling:
+        return "上行反转"
+    falling_first = all(b < a for a, b in zip(values[: center + 1], values[1 : center + 1]))
+    rising_after = all(b > a for a, b in zip(values[center:], values[center + 1 :]))
+    if falling_first and rising_after:
+        return "下行反转"
+    return None
+
+
 class KlineCollector:
     """K线数据采集器（腾讯 API）"""
 
@@ -487,18 +571,21 @@ class KlineCollector:
         macd_result = _calculate_macd(closes)
         macd_dif, macd_dea, macd_hist = None, None, None
         macd_cross, macd_cross_days = None, None
+        macd_alignment, macd_hist_trend, macd_hist_reversal = None, None, None
         if macd_result:
             dif_list, dea_list, hist_list = macd_result
             macd_dif = dif_list[-1]
             macd_dea = dea_list[-1]
             macd_hist = hist_list[-1]
-            # 判断金叉/死叉
+            # 金叉/死叉按真实穿越事件判断，仅最近两日内有效
+            macd_cross, macd_cross_days = _detect_cross_within_window(dif_list, dea_list)
+            # 相对位置只用于窗口外的状态描述，不参与交叉评分
             if macd_dif > macd_dea:
-                macd_cross = "金叉"
-                macd_cross_days = _find_cross_days(dif_list, dea_list, "金叉")
-            else:
-                macd_cross = "死叉"
-                macd_cross_days = _find_cross_days(dif_list, dea_list, "死叉")
+                macd_alignment = "DIF在DEA上方"
+            elif macd_dif < macd_dea:
+                macd_alignment = "DIF在DEA下方"
+            macd_hist_trend = _hist_trend(hist_list)
+            macd_hist_reversal = _hist_reversal(hist_list)
 
         # RSI
         rsi6 = _calculate_rsi(closes, 6)
@@ -598,6 +685,9 @@ class KlineCollector:
             macd_hist=macd_hist,
             macd_cross=macd_cross,
             macd_cross_days=macd_cross_days,
+            macd_alignment=macd_alignment,
+            macd_hist_trend=macd_hist_trend,
+            macd_hist_reversal=macd_hist_reversal,
             rsi6=rsi6,
             rsi12=rsi12,
             rsi24=rsi24,
@@ -655,15 +745,8 @@ class KlineCollector:
             else:
                 trend = "均线交织"
 
-        # MACD 状态（更详细）
-        macd_status = "无数据"
-        if indicators.macd_cross:
-            days_str = (
-                f"({indicators.macd_cross_days}日)"
-                if indicators.macd_cross_days
-                else ""
-            )
-            macd_status = f"{indicators.macd_cross}{days_str}"
+        # MACD 状态：只展示交叉事件或当前相对位置，不回填“金叉(N日)”避免重复计分
+        macd_status = indicators.macd_cross or indicators.macd_alignment or "无数据"
 
         # RSI 状态
         rsi_status = None
@@ -730,7 +813,10 @@ class KlineCollector:
             "macd_status": macd_status,
             "macd_cross": indicators.macd_cross,
             "macd_cross_days": indicators.macd_cross_days,
+            "macd_alignment": indicators.macd_alignment,
             "macd_hist": indicators.macd_hist,
+            "macd_hist_trend": indicators.macd_hist_trend,
+            "macd_hist_reversal": indicators.macd_hist_reversal,
             # RSI
             "rsi6": indicators.rsi6,
             "rsi_status": rsi_status,

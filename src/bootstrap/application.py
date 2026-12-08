@@ -46,6 +46,7 @@ from src.modules.research.api import (
     recommendations,
 )
 from src.modules.strategy.api import factors
+from src.web.method_override import MethodOverrideMiddleware
 from src.web.response import ResponseWrapperMiddleware
 
 app = FastAPI(
@@ -54,6 +55,8 @@ app = FastAPI(
     redirect_slashes=False,  # 避免重定向丢失 Authorization header
 )
 
+# 先把 POST + X-HTTP-Method-Override 还原成真实方法，路由才能匹配到 PUT/PATCH/DELETE
+app.add_middleware(MethodOverrideMiddleware)
 app.add_middleware(ResponseWrapperMiddleware)
 app.add_middleware(
     CORSMiddleware,
