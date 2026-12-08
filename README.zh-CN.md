@@ -172,7 +172,7 @@ docker compose up -d
 
 点击持仓旁的脑图标，可启动 TradingAgents 深度分析。四类分析师进入看多看空辩论、风控审查和投资组合经理决策，推理过程可在应用内查看，也可通过配置的通知渠道推送。耗时和费用取决于选择的模型与配置。
 
-[深度分析流程图](docs/tradingagents-flow.md) · [后端架构](src/ARCHITECTURE.md)
+[深度分析流程图](docs/tradingagents-flow.md) · [后端架构](src/ARCHITECTURE.md) · [技术指标说明](docs/technical-indicators/README.md)
 
 </details>
 
