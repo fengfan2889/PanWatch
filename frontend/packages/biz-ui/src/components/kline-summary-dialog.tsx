@@ -29,6 +29,11 @@ export interface KlineSummaryData {
   kdj_d?: number | null
   kdj_j?: number | null
   kdj_status?: string
+  kdj_cross?: string | null
+  kdj_cross_days?: number | null
+  kdj_alignment?: string | null
+  kdj_spread?: number | null
+  kdj_spread_trend?: '开口扩大' | '开口收缩' | null
   volume_ratio?: number | null
   volume_trend?: string
   boll_upper?: number | null
@@ -36,6 +41,7 @@ export interface KlineSummaryData {
   boll_lower?: number | null
   boll_width?: number | null
   boll_status?: string
+  boll_trend?: '上行趋势' | '下行趋势' | null
   ma5?: number | null
   ma10?: number | null
   ma20?: number | null
@@ -101,10 +107,17 @@ function buildLocalizedSuggestion(s: KlineSummaryData, holding: boolean | undefi
   else if (s.rsi_status?.includes('偏强')) add('rsiStrong', 1)
   else if (s.rsi_status?.includes('超买')) add('rsiOverbought', -1)
   else if (s.rsi_status?.includes('偏弱')) add('rsiWeak', -1)
-  if (s.kdj_status?.includes('金叉')) add('kdjGolden', 1)
-  if (s.kdj_status?.includes('死叉')) add('kdjDeath', -1)
+  if (s.kdj_cross === '金叉') add('kdjGolden', 1)
+  else if (s.kdj_cross === '死叉') add('kdjDeath', -1)
+  else if (s.kdj_spread_trend && typeof s.kdj_spread === 'number') {
+    const bullish = s.kdj_spread >= 0
+    if (s.kdj_spread_trend === '开口扩大') add(bullish ? 'kdjSpreadExpandBull' : 'kdjSpreadExpandBear', bullish ? 1 : -1)
+    else add(bullish ? 'kdjSpreadContractBull' : 'kdjSpreadContractBear', bullish ? -1 : 1)
+  }
   if (s.boll_status?.includes('突破上轨')) add('bollUpper', 1)
   else if (s.boll_status?.includes('跌破下轨')) add('bollLower', -1)
+  else if (s.boll_trend === '上行趋势') add('bollUpTrend', 1)
+  else if (s.boll_trend === '下行趋势') add('bollDownTrend', -1)
   if (s.volume_trend?.includes('放量')) add('volumeUp', 1)
   else if (s.volume_trend?.includes('缩量')) add('volumeDown', -1)
   if (s.last_close != null && s.support != null && s.support > 0 && s.last_close <= s.support * 1.02) add('nearSupport', 1)
@@ -163,7 +176,7 @@ export function KlineSummaryDialog({
   const handleAskAI = useCallback(() => {
     if (!effectiveSummary) return
     const s = effectiveSummary
-    const indicators = [s.trend, s.macd_status, s.macd_hist_trend, s.macd_hist_reversal, s.rsi_status, s.kdj_status, s.boll_status, s.volume_trend]
+    const indicators = [s.trend, s.macd_status, s.macd_hist_trend, s.macd_hist_reversal, s.rsi_status, s.kdj_status, s.kdj_cross, s.kdj_alignment, s.kdj_spread_trend, s.boll_status, s.boll_trend, s.volume_trend]
       .filter(Boolean)
       .map((value) => localizeTechnicalStatus(value, tr))
       .join(', ')

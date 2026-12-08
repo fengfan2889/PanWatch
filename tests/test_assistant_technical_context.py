@@ -18,6 +18,11 @@ def test_fetch_technical_context_includes_hist_direction(
         "macd_status": "DIF在DEA上方",
         "macd_hist_trend": "下行",
         "macd_hist_reversal": "上行反转",
+        "kdj_status": "金叉",
+        "kdj_alignment": "K在D上方",
+        "kdj_spread_trend": "开口扩大",
+        "boll_status": "正常波动",
+        "boll_trend": "上行趋势",
         "rsi_14": 55.0,
         "support_level": 10.0,
         "resistance_level": 20.0,
@@ -36,3 +41,5 @@ def test_fetch_technical_context_includes_hist_direction(
     assert "MACD DIF在DEA上方" in text
     assert "MACD柱体 下行" in text
     assert "反转 上行反转" in text
+    assert "KDJ 金叉（K在D上方，开口 开口扩大）" in text
+    assert "BOLL 正常波动（趋势 上行趋势）" in text

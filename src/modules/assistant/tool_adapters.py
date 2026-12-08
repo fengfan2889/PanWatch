@@ -173,6 +173,9 @@ async def fetch_technical_context(symbol: str, market: str) -> str:
             f"技术面：趋势 {data.get('trend', '--')}，MACD {data.get('macd_status', '--')}，"
             f"MACD柱体 {data.get('macd_hist_trend') or '--'}"
             f"（反转 {data.get('macd_hist_reversal') or '--'}），"
+            f"KDJ {data.get('kdj_status') or '--'}（{data.get('kdj_alignment') or '--'}，"
+            f"开口 {data.get('kdj_spread_trend') or '--'}），"
+            f"BOLL {data.get('boll_status') or '--'}（趋势 {data.get('boll_trend') or '--'}），"
             f"RSI {data.get('rsi_14', '--')}，支撑位 {data.get('support_level', '--')}，"
             f"压力位 {data.get('resistance_level', '--')}"
         )

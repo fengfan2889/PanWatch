@@ -18,6 +18,7 @@ export function localizeTechnicalStatus(value: string | null | undefined, tr: Tr
     // 反转必须先于趋势匹配，否则“上行反转”会被截成“上行”
     ['上行反转', 'histReversalUp'], ['下行反转', 'histReversalDown'],
     ['DIF在DEA上方', 'difAboveDea'], ['DIF在DEA下方', 'difBelowDea'],
+    ['K在D上方', 'kdjAbove'], ['K在D下方', 'kdjBelow'],
     ['上行', 'histUp'], ['下行', 'histDown'], ['持平', 'histFlat'],
     ['放量', 'volumeUp'], ['缩量', 'volumeDown'], ['突破上轨', 'upperBreak'],
     ['跌破下轨', 'lowerBreak'],

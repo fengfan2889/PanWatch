@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { fetchAPI } from '@panwatch/api'
 import { Button } from '@panwatch/base-ui/components/ui/button'
@@ -40,6 +40,9 @@ type HoverTipRow = {
   kdjK: number | null
   kdjD: number | null
   kdjJ: number | null
+  bollUpper: number | null
+  bollMid: number | null
+  bollLower: number | null
 }
 
 type HoverTip = {
@@ -48,6 +51,12 @@ type HoverTip = {
   y: number
   row: HoverTipRow | null
 }
+
+// 图例色块与子图线条共用同一组颜色，避免图例与曲线对不上
+const MACD_COLORS = { dif: 'rgba(99, 102, 241, 0.9)', dea: 'rgba(14, 165, 233, 0.9)' }
+const RSI_COLOR = 'rgba(234, 88, 12, 0.9)'
+const KDJ_COLORS = { k: 'rgba(99, 102, 241, 0.9)', d: 'rgba(245, 158, 11, 0.9)', j: 'rgba(14, 165, 233, 0.9)' }
+const BOLL_COLORS = { upper: 'rgba(239, 68, 68, 0.9)', mid: 'rgba(168, 85, 247, 0.9)', lower: 'rgba(16, 185, 129, 0.9)', close: 'rgba(234, 179, 8, 0.95)' }
 
 function parseBusinessDay(dateStr: string): BusinessDay | null {
   const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
@@ -163,6 +172,146 @@ export function computeKdj(klines: KlineItem[], n = 9, m1 = 3, m2 = 3) {
   return { k, d, j }
 }
 
+export function computeBoll(closes: number[], period = 20, numStd = 2) {
+  const upper: Array<number | null> = new Array(closes.length).fill(null)
+  const mid: Array<number | null> = new Array(closes.length).fill(null)
+  const lower: Array<number | null> = new Array(closes.length).fill(null)
+  if (period <= 1 || closes.length < period) return { upper, mid, lower }
+
+  for (let i = period - 1; i < closes.length; i++) {
+    const window = closes.slice(i - period + 1, i + 1)
+    const mean = window.reduce((sum, value) => sum + value, 0) / period
+    // 后端 _calculate_boll 用总体标准差（除以 period），这里保持一致
+    const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / period
+    const std = Math.sqrt(variance)
+    mid[i] = mean
+    upper[i] = mean + numStd * std
+    lower[i] = mean - numStd * std
+  }
+  return { upper, mid, lower }
+}
+
+export function classifyBollPosition(
+  close: number | null | undefined,
+  upper: number | null | undefined,
+  lower: number | null | undefined,
+): 'breakout' | 'breakdown' | 'inside' | null {
+  if (close == null || upper == null || lower == null) return null
+  if (close > upper) return 'breakout'
+  if (close < lower) return 'breakdown'
+  return 'inside'
+}
+
+export function interpretMacdStatus(
+  dif: number | null | undefined,
+  dea: number | null | undefined,
+  prevDif: number | null | undefined,
+  prevDea: number | null | undefined,
+): string | null {
+  if (dif == null || dea == null) return null
+  if (prevDif != null && prevDea != null) {
+    if (prevDif <= prevDea && dif > dea) return 'goldenCross'
+    if (prevDif >= prevDea && dif < dea) return 'deathCross'
+  }
+  if (dif > dea) return 'difAboveDea'
+  if (dif < dea) return 'difBelowDea'
+  return null
+}
+
+export function interpretRsiStatus(value: number | null | undefined): string | null {
+  if (value == null) return null
+  if (value >= 80) return 'overbought'
+  if (value >= 70) return 'strong'
+  if (value <= 20) return 'oversold'
+  if (value <= 30) return 'weak'
+  return 'neutral'
+}
+
+export function interpretKdjStatus(
+  k: number | null | undefined,
+  d: number | null | undefined,
+  j: number | null | undefined,
+  prevK: number | null | undefined,
+  prevD: number | null | undefined,
+): string | null {
+  if (k != null && d != null && prevK != null && prevD != null) {
+    if (prevK <= prevD && k > d) return 'kdjGolden'
+    if (prevK >= prevD && k < d) return 'kdjDeath'
+  }
+  if (j == null) return null
+  if (j >= 80) return 'overbought'
+  if (j <= 20) return 'oversold'
+  return 'neutral'
+}
+
+export function interpretMacdHistTrend(values: Array<number | null>): string | null {
+  const trail = values.slice(-3)
+  if (trail.length < 3 || trail.some(v => v == null)) return null
+  const nums = trail as number[]
+  if (nums[1] > nums[0] && nums[2] > nums[1]) return 'histUp'
+  if (nums[1] < nums[0] && nums[2] < nums[1]) return 'histDown'
+  return 'histFlat'
+}
+
+export function interpretMacdHistReversal(values: Array<number | null>): string | null {
+  const trail = values.slice(-5)
+  if (trail.length < 5 || trail.some(v => v == null)) return null
+  const [a, b, c, d, e] = trail as number[]
+  if (b > a && c > b && d < c && e < d) return 'histReversalUp'
+  if (b < a && c < b && d > c && e > d) return 'histReversalDown'
+  return null
+}
+
+export function interpretKdjSpread(
+  kValues: Array<number | null>,
+  dValues: Array<number | null>,
+  minGap = 5,
+): { key: 'spreadExpand' | 'spreadContract'; sign: number } | null {
+  if (kValues.length < 3 || dValues.length < 3) return null
+  const kTrail = kValues.slice(-3)
+  const dTrail = dValues.slice(-3)
+  if (kTrail.some(v => v == null) || dTrail.some(v => v == null)) return null
+  const gaps = kTrail.map((k, i) => Math.abs((k as number) - (dTrail[i] as number)))
+  // 用窗口峰值与整体变化过滤噪声，避免漏掉从大开口收敛到贴近零轴的情况
+  if (Math.max(...gaps) < minGap || Math.abs(gaps[2] - gaps[0]) < minGap) return null
+  const sign = (kTrail[2] as number) >= (dTrail[2] as number) ? 1 : -1
+  if (gaps[2] > gaps[1] && gaps[1] > gaps[0]) return { key: 'spreadExpand', sign }
+  if (gaps[2] < gaps[1] && gaps[1] < gaps[0]) return { key: 'spreadContract', sign }
+  return null
+}
+
+export function interpretBollTrend(
+  midValues: Array<number | null>,
+  close: number | null | undefined,
+): string | null {
+  const trail = midValues.slice(-3)
+  if (close == null || trail.length < 3 || trail.some(v => v == null)) return null
+  const nums = trail as number[]
+  if (nums[1] > nums[0] && nums[2] > nums[1] && close >= nums[2]) return 'bollUpTrend'
+  if (nums[1] < nums[0] && nums[2] < nums[1] && close <= nums[2]) return 'bollDownTrend'
+  return null
+}
+
+type GroupStatus = { key: string; extra?: string | null; sign?: number }
+
+const BULLISH_GROUP_STATUSES = new Set([
+  'goldenCross', 'difAboveDea', 'oversold', 'strong', 'kdjGolden',
+  'histUp', 'histReversalDown', 'bollUpTrend', 'breakout',
+])
+const BEARISH_GROUP_STATUSES = new Set([
+  'deathCross', 'difBelowDea', 'overbought', 'weak', 'kdjDeath',
+  'histDown', 'histReversalUp', 'bollDownTrend', 'breakdown',
+])
+
+function groupStatusSign(status: GroupStatus | null): number {
+  if (!status) return 0
+  if (status.sign != null) return status.sign
+  const key = status.extra || status.key
+  if (BULLISH_GROUP_STATUSES.has(key)) return 1
+  if (BEARISH_GROUP_STATUSES.has(key)) return -1
+  return 0
+}
+
 function getLW() {
   return (window as any)?.LightweightCharts || null
 }
@@ -185,6 +334,40 @@ function addHistogram(chart: any, LW: any, options: any) {
   throw new Error('Histogram series API not available')
 }
 
+type IndicatorLegendItem = { label: string; hint: string; color: string }
+
+function IndicatorGroup({
+  title,
+  legend,
+  description,
+  status,
+  children,
+}: {
+  title: string
+  legend: IndicatorLegendItem[]
+  description: string
+  status?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="mt-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+        <span className="text-[11px] font-semibold text-foreground">{title}</span>
+        {legend.map(item => (
+          <span key={item.label} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <span className="h-1.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+            {item.label}
+            <span className="text-muted-foreground/80">({item.hint})</span>
+          </span>
+        ))}
+        {status ? <span className="ml-auto text-[11px] font-medium">{status}</span> : null}
+      </div>
+      <div className="text-[11px] text-muted-foreground mb-1">{description}</div>
+      {children}
+    </div>
+  )
+}
+
 export default function InteractiveKline(props: {
   symbol: string
   market: string
@@ -204,6 +387,7 @@ export default function InteractiveKline(props: {
   const [data, setData] = useState<KlineItem[]>([])
   const [showRsi, setShowRsi] = useState(true)
   const [showKdj, setShowKdj] = useState(true)
+  const [showBoll, setShowBoll] = useState(true)
   const [hoverTip, setHoverTip] = useState<HoverTip>({ visible: false, x: 0, y: 0, row: null })
 
   const fixedDays = useMemo(() => {
@@ -220,6 +404,7 @@ export default function InteractiveKline(props: {
   const macdRef = useRef<HTMLDivElement | null>(null)
   const rsiRef = useRef<HTMLDivElement | null>(null)
   const kdjRef = useRef<HTMLDivElement | null>(null)
+  const bollRef = useRef<HTMLDivElement | null>(null)
 
   const load = async () => {
     if (!props.symbol) return
@@ -307,7 +492,8 @@ export default function InteractiveKline(props: {
     const macd = computeMacd(closes)
     const rsi6 = computeRsi(closes, 6)
     const kdj = computeKdj(klines)
-    return { klines, candles, volumes, ma5, ma10, ma20, volMa5, volMa10, macd, rsi6, kdj }
+    const boll = computeBoll(closes)
+    return { klines, candles, volumes, ma5, ma10, ma20, volMa5, volMa10, macd, rsi6, kdj, boll }
   }, [data, palette])
 
   const latestMetrics = useMemo(() => {
@@ -329,6 +515,52 @@ export default function InteractiveKline(props: {
     }
     return m
   }, [series.klines])
+  const bollPosition = useMemo(() => {
+    const i = series.klines.length - 1
+    if (i < 0) return null
+    return classifyBollPosition(series.klines[i].close, series.boll.upper[i], series.boll.lower[i])
+  }, [series])
+  const groupStatuses = useMemo(() => {
+    const i = series.klines.length - 1
+    if (i < 0) return { macd: null, rsi: null, kdj: null, boll: null }
+    const histTrail = series.macd.hist.slice(Math.max(0, i - 4), i + 1)
+    const kdjSpread = interpretKdjSpread(series.kdj.k, series.kdj.d)
+    const bollTrend = interpretBollTrend(series.ma20, series.klines[i].close)
+    return {
+      macd: {
+        key: interpretMacdStatus(
+          series.macd.macd[i],
+          series.macd.signal[i],
+          i > 0 ? series.macd.macd[i - 1] : null,
+          i > 0 ? series.macd.signal[i - 1] : null,
+        ) || 'neutral',
+        extra: interpretMacdHistReversal(histTrail) || interpretMacdHistTrend(histTrail),
+      },
+      rsi: { key: interpretRsiStatus(series.rsi6[i]) || 'neutral' },
+      kdj: kdjSpread
+        ? { key: kdjSpread.key, sign: kdjSpread.sign }
+        : {
+            key: interpretKdjStatus(
+              series.kdj.k[i],
+              series.kdj.d[i],
+              series.kdj.j[i],
+              i > 0 ? series.kdj.k[i - 1] : null,
+              i > 0 ? series.kdj.d[i - 1] : null,
+            ) || 'neutral',
+          },
+      boll: bollPosition === 'inside' && bollTrend
+        ? { key: bollTrend }
+        : bollPosition ? { key: bollPosition } : null,
+    }
+  }, [series, bollPosition])
+
+  const renderGroupStatus = (status: GroupStatus | null) => status ? (
+    <span className={marketSignTextClass(groupStatusSign(status))}>
+      {tr(`statuses.${status.key}`)}
+      {status.extra ? ` · ${tr(`statuses.${status.extra}`)}` : ''}
+    </span>
+  ) : undefined
+
   const showSkeleton = loading && !series.klines.length
 
   useEffect(() => {
@@ -344,6 +576,7 @@ export default function InteractiveKline(props: {
     if (macdEl) macdEl.innerHTML = ''
     if (rsiRef.current) rsiRef.current.innerHTML = ''
     if (kdjRef.current) kdjRef.current.innerHTML = ''
+    if (bollRef.current) bollRef.current.innerHTML = ''
 
     const rootStyle = getComputedStyle(document.documentElement)
     const bg = rootStyle.getPropertyValue('--card').trim()
@@ -417,6 +650,7 @@ export default function InteractiveKline(props: {
     let macdChart: any = null
     let rsiChart: any = null
     let kdjChart: any = null
+    let bollChart: any = null
     if (macdEl) {
       macdChart = LW.createChart(macdEl, {
         width: macdEl.clientWidth,
@@ -433,8 +667,8 @@ export default function InteractiveKline(props: {
         },
         crosshair: { mode: 0 },
       })
-      const macdLine = addLine(macdChart, LW, { color: 'rgba(99, 102, 241, 0.85)', lineWidth: 2 })
-      const sigLine = addLine(macdChart, LW, { color: 'rgba(14, 165, 233, 0.85)', lineWidth: 2 })
+      const macdLine = addLine(macdChart, LW, { color: MACD_COLORS.dif, lineWidth: 2 })
+      const sigLine = addLine(macdChart, LW, { color: MACD_COLORS.dea, lineWidth: 2 })
       const hist = addHistogram(macdChart, LW, {
         priceFormat: { type: 'price', precision: 3, minMove: 0.001 },
       })
@@ -484,7 +718,7 @@ export default function InteractiveKline(props: {
           horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
         },
       })
-      const rsiLine = addLine(rsiChart, LW, { color: 'rgba(234, 88, 12, 0.9)', lineWidth: 2 })
+      const rsiLine = addLine(rsiChart, LW, { color: RSI_COLOR, lineWidth: 2 })
       const rsiData = series.klines
         .map((k, i) => {
           const v = series.rsi6[i]
@@ -512,9 +746,9 @@ export default function InteractiveKline(props: {
           horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
         },
       })
-      const kLine = addLine(kdjChart, LW, { color: 'rgba(99, 102, 241, 0.9)', lineWidth: 2 })
-      const dLine = addLine(kdjChart, LW, { color: 'rgba(245, 158, 11, 0.9)', lineWidth: 2 })
-      const jLine = addLine(kdjChart, LW, { color: 'rgba(14, 165, 233, 0.9)', lineWidth: 2 })
+      const kLine = addLine(kdjChart, LW, { color: KDJ_COLORS.k, lineWidth: 2 })
+      const dLine = addLine(kdjChart, LW, { color: KDJ_COLORS.d, lineWidth: 2 })
+      const jLine = addLine(kdjChart, LW, { color: KDJ_COLORS.j, lineWidth: 2 })
       const mapKdj = (values: Array<number | null>) =>
         series.klines
           .map((k, i) => {
@@ -529,11 +763,65 @@ export default function InteractiveKline(props: {
       kLine.createPriceLine?.({ price: 20, color: 'rgba(16,185,129,0.45)', lineWidth: 1, lineStyle: 2, title: '20' })
     }
 
+    // BOLL chart: 中轨 20 日均线，上下轨为 ±2 倍标准差
+    if (showBoll && bollRef.current) {
+      bollChart = LW.createChart(bollRef.current, {
+        width: bollRef.current.clientWidth,
+        height: 130,
+        layout: {
+          background: { color: `hsl(${bg})` },
+          textColor: `hsl(${fg} / 0.75)`,
+        },
+        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 } },
+        timeScale: { borderVisible: false, visible: false },
+        grid: {
+          vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
+          horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
+        },
+      })
+      const upperLine = addLine(bollChart, LW, { color: BOLL_COLORS.upper, lineWidth: 2 })
+      const midLine = addLine(bollChart, LW, { color: BOLL_COLORS.mid, lineWidth: 2 })
+      const lowerLine = addLine(bollChart, LW, { color: BOLL_COLORS.lower, lineWidth: 2 })
+      const mapBoll = (values: Array<number | null>) =>
+        series.klines
+          .map((k, i) => {
+            const v = values[i]
+            return v == null ? null : { time: parseBusinessDay(k.date) as BusinessDay, value: v }
+          })
+          .filter(Boolean)
+      upperLine.setData(mapBoll(series.boll.upper) as any)
+      midLine.setData(mapBoll(series.boll.mid) as any)
+      lowerLine.setData(mapBoll(series.boll.lower) as any)
+
+      // 收盘价叠加在通道里，才能直观看到价格突破/跌破是哪一天发生的
+      const closeLine = addLine(bollChart, LW, { color: BOLL_COLORS.close, lineWidth: 2 })
+      closeLine.setData(
+        series.klines.map(k => ({ time: parseBusinessDay(k.date) as BusinessDay, value: k.close })),
+      )
+      const markers = series.klines
+        .map((k, i) => {
+          const upper = series.boll.upper[i]
+          const lower = series.boll.lower[i]
+          const position = classifyBollPosition(k.close, upper, lower)
+          const time = parseBusinessDay(k.date) as BusinessDay
+          if (position === 'breakout') {
+            return { time, position: 'aboveBar', color: BOLL_COLORS.upper, shape: 'arrowUp', text: '↑' }
+          }
+          if (position === 'breakdown') {
+            return { time, position: 'belowBar', color: BOLL_COLORS.lower, shape: 'arrowDown', text: '↓' }
+          }
+          return null
+        })
+        .filter(Boolean)
+      closeLine.setMarkers?.(markers as any)
+    }
+
     const sync = (range: any) => {
       try {
         macdChart?.timeScale().setVisibleRange(range)
         rsiChart?.timeScale().setVisibleRange(range)
         kdjChart?.timeScale().setVisibleRange(range)
+        bollChart?.timeScale().setVisibleRange(range)
       } catch {
         // ignore
       }
@@ -563,7 +851,7 @@ export default function InteractiveKline(props: {
 
       const k = series.klines[idx]
       const tooltipWidth = 280
-      const tooltipHeight = 190
+      const tooltipHeight = 220
       let x = point.x + 12
       let y = point.y + 12
       if (x + tooltipWidth > container.clientWidth - 6) x = point.x - tooltipWidth - 12
@@ -590,6 +878,9 @@ export default function InteractiveKline(props: {
           kdjK: series.kdj.k[idx],
           kdjD: series.kdj.d[idx],
           kdjJ: series.kdj.j[idx],
+          bollUpper: series.boll.upper[idx],
+          bollMid: series.boll.mid[idx],
+          bollLower: series.boll.lower[idx],
         },
       })
     })
@@ -599,11 +890,13 @@ export default function InteractiveKline(props: {
       if (macdEl) macdChart?.applyOptions({ width: macdEl.clientWidth })
       if (rsiRef.current && rsiChart) rsiChart.applyOptions({ width: rsiRef.current.clientWidth })
       if (kdjRef.current && kdjChart) kdjChart.applyOptions({ width: kdjRef.current.clientWidth })
+      if (bollRef.current && bollChart) bollChart.applyOptions({ width: bollRef.current.clientWidth })
     })
     ro.observe(container)
     if (macdEl) ro.observe(macdEl)
     if (rsiRef.current) ro.observe(rsiRef.current)
     if (kdjRef.current) ro.observe(kdjRef.current)
+    if (bollRef.current) ro.observe(bollRef.current)
 
     const total = series.candles.length
     const from = Math.max(0, total - defaultBars)
@@ -631,8 +924,13 @@ export default function InteractiveKline(props: {
       } catch {
         // ignore
       }
+      try {
+        bollChart?.remove()
+      } catch {
+        // ignore
+      }
     }
-  }, [series, lwReady, showRsi, showKdj, indexByDate, interval, palette])
+  }, [series, lwReady, showRsi, showKdj, showBoll, indexByDate, interval, palette])
 
   return (
     <div className="card p-4 md:p-5">
@@ -644,6 +942,9 @@ export default function InteractiveKline(props: {
           </Button>
           <Button variant={showKdj ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowKdj(v => !v)}>
             {tr('kdj')}
+          </Button>
+          <Button variant={showBoll ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowBoll(v => !v)}>
+            {tr('boll')}
           </Button>
           <div className="inline-flex rounded-lg border border-border/60 bg-accent/20 p-0.5">
             {([
@@ -730,13 +1031,22 @@ export default function InteractiveKline(props: {
               <span>{tr('hover.k')} <span className="font-mono text-foreground">{hoverTip.row.kdjK != null ? hoverTip.row.kdjK.toFixed(1) : '--'}</span></span>
               <span>{tr('hover.d')} <span className="font-mono text-foreground">{hoverTip.row.kdjD != null ? hoverTip.row.kdjD.toFixed(1) : '--'}</span></span>
               <span>{tr('hover.j')} <span className="font-mono text-foreground">{hoverTip.row.kdjJ != null ? hoverTip.row.kdjJ.toFixed(1) : '--'}</span></span>
+              <span>{tr('hover.bollUpper')} <span className="font-mono text-foreground">{hoverTip.row.bollUpper != null ? hoverTip.row.bollUpper.toFixed(2) : '--'}</span></span>
+              <span>{tr('hover.bollMid')} <span className="font-mono text-foreground">{hoverTip.row.bollMid != null ? hoverTip.row.bollMid.toFixed(2) : '--'}</span></span>
+              <span>{tr('hover.bollLower')} <span className="font-mono text-foreground">{hoverTip.row.bollLower != null ? hoverTip.row.bollLower.toFixed(2) : '--'}</span></span>
             </div>
           </div>
         ) : null}
       </div>
       <div className="mt-3 grid grid-cols-1 gap-3">
         <div>
-          <div className="text-[11px] text-muted-foreground mb-1">{tr('momentum', { rsi: showRsi ? tr('momentumRsi') : '', kdj: showKdj ? tr('momentumKdj') : '' })}</div>
+          <div className="text-[11px] text-muted-foreground mb-1">
+            {tr('momentum', {
+              rsi: showRsi ? tr('momentumRsi') : '',
+              kdj: showKdj ? tr('momentumKdj') : '',
+              boll: showBoll ? tr('momentumBoll') : '',
+            })}
+          </div>
           <div className="text-[11px] text-muted-foreground mb-2 rounded-lg bg-accent/15 border border-border/40 px-2.5 py-1.5">
             {tr('help')}
           </div>
@@ -746,12 +1056,56 @@ export default function InteractiveKline(props: {
             </div>
           ) : (
             <>
-              <div ref={macdRef} className="w-full h-[150px] rounded-xl overflow-hidden border border-border/50" />
+              <IndicatorGroup
+                title={tr('groups.macd.title')}
+                description={tr('groups.macd.description')}
+                status={renderGroupStatus(groupStatuses.macd)}
+                legend={[
+                  { label: tr('lines.dif'), hint: tr('lines.difHint'), color: MACD_COLORS.dif },
+                  { label: tr('lines.dea'), hint: tr('lines.deaHint'), color: MACD_COLORS.dea },
+                  { label: tr('lines.macdHist'), hint: tr('lines.macdHistHint'), color: marketColorWithAlpha(palette.up.bright, 0.9) },
+                ]}
+              >
+                <div ref={macdRef} className="w-full h-[150px] rounded-xl overflow-hidden border border-border/50" />
+              </IndicatorGroup>
               {showRsi && (
-                <div ref={rsiRef} className="mt-2 w-full h-[110px] rounded-xl overflow-hidden border border-border/50" />
+                <IndicatorGroup
+                  title={tr('groups.rsi.title')}
+                  description={tr('groups.rsi.description')}
+                  status={renderGroupStatus(groupStatuses.rsi)}
+                  legend={[{ label: tr('lines.rsi6'), hint: tr('lines.rsi6Hint'), color: RSI_COLOR }]}
+                >
+                  <div ref={rsiRef} className="w-full h-[110px] rounded-xl overflow-hidden border border-border/50" />
+                </IndicatorGroup>
               )}
               {showKdj && (
-                <div ref={kdjRef} className="mt-2 w-full h-[110px] rounded-xl overflow-hidden border border-border/50" />
+                <IndicatorGroup
+                  title={tr('groups.kdj.title')}
+                  description={tr('groups.kdj.description')}
+                  status={renderGroupStatus(groupStatuses.kdj)}
+                  legend={[
+                    { label: tr('lines.k'), hint: tr('lines.kHint'), color: KDJ_COLORS.k },
+                    { label: tr('lines.d'), hint: tr('lines.dHint'), color: KDJ_COLORS.d },
+                    { label: tr('lines.j'), hint: tr('lines.jHint'), color: KDJ_COLORS.j },
+                  ]}
+                >
+                  <div ref={kdjRef} className="w-full h-[110px] rounded-xl overflow-hidden border border-border/50" />
+                </IndicatorGroup>
+              )}
+              {showBoll && (
+                <IndicatorGroup
+                  title={tr('groups.boll.title')}
+                  description={tr('groups.boll.description')}
+                  status={renderGroupStatus(groupStatuses.boll)}
+                  legend={[
+                    { label: tr('lines.bollUpper'), hint: tr('lines.bollUpperHint'), color: BOLL_COLORS.upper },
+                    { label: tr('lines.bollMid'), hint: tr('lines.bollMidHint'), color: BOLL_COLORS.mid },
+                    { label: tr('lines.bollLower'), hint: tr('lines.bollLowerHint'), color: BOLL_COLORS.lower },
+                    { label: tr('lines.close'), hint: tr('lines.closeHint'), color: BOLL_COLORS.close },
+                  ]}
+                >
+                  <div ref={bollRef} className="w-full h-[130px] rounded-xl overflow-hidden border border-border/50" />
+                </IndicatorGroup>
               )}
             </>
           )}

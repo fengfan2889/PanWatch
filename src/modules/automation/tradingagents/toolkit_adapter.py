@@ -976,10 +976,19 @@ def _render_single_indicator(indicator: str, symbol: str) -> str:
             lines.append(f"- Status: {st}")
         handled = True
     if "kdj" in ind:
-        lines.append(f"- K: {_g('kdj_k')} | D: {_g('kdj_d')} | J: {_g('kdj_j')}")
+        lines.append(f"- K: {_g('kdj_k')} | D: {_g('kdj_d')} | J: {_g('kdj_j')} | Spread: {_g('kdj_spread')}")
         st = _g("kdj_status")
         if st:
             lines.append(f"- Status: {st}")
+        cross = _g("kdj_cross")
+        if cross:
+            lines.append(f"- Latest cross: {cross} ({_g('kdj_cross_days')} trading days ago)")
+        alignment = _g("kdj_alignment")
+        if alignment:
+            lines.append(f"- Alignment: {alignment}")
+        spread_trend = _g("kdj_spread_trend")
+        if spread_trend:
+            lines.append(f"- Spread trend: {spread_trend}")
         handled = True
     if "boll" in ind:
         lines.append(
@@ -988,6 +997,9 @@ def _render_single_indicator(indicator: str, symbol: str) -> str:
         st = _g("boll_status")
         if st:
             lines.append(f"- Status: {st}")
+        trend = _g("boll_trend")
+        if trend:
+            lines.append(f"- Trend: {trend}")
         handled = True
     if any(x in ind for x in ("ma", "sma", "ema")) and not handled:
         lines.append(
@@ -1009,8 +1021,9 @@ def _render_single_indicator(indicator: str, symbol: str) -> str:
             "macd_dif", "macd_dea", "macd_hist", "macd_cross", "macd_alignment",
             "macd_hist_trend", "macd_hist_reversal",
             "rsi6", "rsi12", "rsi24", "rsi_status",
-            "kdj_k", "kdj_d", "kdj_j", "kdj_status",
-            "boll_upper", "boll_mid", "boll_lower", "boll_status",
+            "kdj_k", "kdj_d", "kdj_j", "kdj_status", "kdj_cross", "kdj_cross_days",
+            "kdj_alignment", "kdj_spread", "kdj_spread_trend",
+            "boll_upper", "boll_mid", "boll_lower", "boll_status", "boll_trend",
             "volume_ratio", "volume_trend", "trend",
         ):
             v = _g(attr)

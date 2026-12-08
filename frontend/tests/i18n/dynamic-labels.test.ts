@@ -4,6 +4,7 @@ import { localizeAgentDescription, localizeAgentName } from '@/i18n/agent-labels
 import { mapLoggerName } from '@/lib/logger-map'
 import { levelTone, localizeTechnicalStatus, rsiTone } from '@panwatch/biz-ui/components/kline-indicators'
 import { bizUi as enBizUi } from '@/i18n/locales/en-US/biz-ui'
+import { bizUi as zhBizUi } from '@/i18n/locales/zh-CN/biz-ui'
 import { configuration as enConfiguration } from '@/i18n/locales/en-US/configuration'
 
 function translator(resource: unknown) {
@@ -73,6 +74,49 @@ describe('dynamic interface labels', () => {
     expect(levelTone('resistance')).toBe('bearish')
   })
 
+  it('prefers a fresh KDJ cross over spread and ignores stale status', () => {
+    const tr = translator(enBizUi.kline)
+    const freshGolden = buildKlineSuggestion(
+      { kdj_cross: '金叉', kdj_spread: -8, kdj_spread_trend: '开口扩大' },
+      false,
+      tr,
+    )
+    expect(freshGolden.score).toBe(1)
+    expect(freshGolden.evidence.some(item => item.text.includes('KDJ golden cross'))).toBe(true)
+
+    const freshDeath = buildKlineSuggestion(
+      { kdj_cross: '死叉', kdj_spread: 8, kdj_spread_trend: '开口扩大' },
+      false,
+      tr,
+    )
+    expect(freshDeath.score).toBe(-1)
+
+    const stale = buildKlineSuggestion({ kdj_status: '金叉', kdj_alignment: 'K在D上方' }, false, tr)
+    expect(stale.score).toBe(0)
+
+    const bullContract = buildKlineSuggestion(
+      { kdj_spread: 8, kdj_spread_trend: '开口收缩' },
+      false,
+      tr,
+    )
+    expect(bullContract.score).toBe(-1)
+    expect(bullContract.evidence.some(item => item.text.includes('bullish spread narrowing'))).toBe(true)
+  })
+
+  it('scores BOLL trend only when there is no breakout or breakdown', () => {
+    const tr = translator(enBizUi.kline)
+    expect(buildKlineSuggestion({ boll_trend: '上行趋势' }, false, tr).score).toBe(1)
+    expect(buildKlineSuggestion({ boll_trend: '下行趋势' }, false, tr).score).toBe(-1)
+
+    const breakout = buildKlineSuggestion(
+      { boll_status: '突破上轨', boll_trend: '下行趋势' },
+      false,
+      tr,
+    )
+    expect(breakout.score).toBe(1)
+    expect(breakout.evidence.some(item => item.text.includes('upper Bollinger'))).toBe(true)
+  })
+
   it('localizes known Agent catalog fields while preserving custom Agents', () => {
     const tr = translator(enConfiguration)
     expect(localizeAgentName('daily_report', '收盘复盘', tr)).toBe('Closing review')
@@ -83,5 +127,23 @@ describe('dynamic interface labels', () => {
   it('localizes logger names from stable module identifiers', () => {
     expect(mapLoggerName('src.agents.daily_report.worker', 'en-US')).toBe('Closing review')
     expect(mapLoggerName('src.core.scheduler', 'zh-CN')).toBe('调度器')
+  })
+
+  it('provides BOLL group titles and line hints in both languages', () => {
+    expect(zhBizUi.interactiveKline.groups.boll.title).toContain('BOLL')
+    expect(zhBizUi.interactiveKline.lines.bollUpperHint).toContain('2σ')
+    expect(enBizUi.interactiveKline.groups.boll.description).toContain('20-day MA')
+    expect(enBizUi.interactiveKline.lines.bollLowerHint).toContain('2σ')
+    expect(zhBizUi.interactiveKline.groups.boll.states.breakdown).toBe('跌破下轨')
+    expect(zhBizUi.interactiveKline.lines.close).toBe('收盘价')
+    expect(enBizUi.interactiveKline.groups.boll.states.breakout).toBe('Above upper band')
+    expect(zhBizUi.interactiveKline.statuses.kdjGolden).toBe('KDJ金叉')
+    expect(enBizUi.interactiveKline.statuses.difBelowDea).toBe('DIF below DEA')
+    expect(zhBizUi.interactiveKline.statuses.histReversalUp).toBe('柱体上行反转')
+    expect(enBizUi.interactiveKline.statuses.spreadContract).toBe('Spread narrowing')
+    expect(zhBizUi.kline.items.bollUpTrend).toContain('中轨上行')
+    expect(enBizUi.kline.items.bollDownTrend).toContain('Middle band falling')
+    expect(zhBizUi.kline.statuses.kdjAbove).toBe('K在D上方')
+    expect(enBizUi.interactiveKline.statuses.kdjBelow).toBe('K below D')
   })
 })

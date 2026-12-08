@@ -136,12 +136,17 @@ class TechnicalIndicators:
     kdj_k: float | None = None
     kdj_d: float | None = None
     kdj_j: float | None = None
-    kdj_cross: str | None = None  # 金叉/死叉
+    kdj_cross: str | None = None  # 仅在真实穿越后两日内为金叉/死叉
+    kdj_cross_days: int | None = None  # 距离最近一次 K/D 穿越的交易日数
+    kdj_alignment: str | None = None  # K在D上方/下方，交叉窗口外的状态描述
+    kdj_spread: float | None = None  # K-D 差值，正负表示当前多头/空头排列
+    kdj_spread_trend: str | None = None  # 开口扩大/开口收缩
     # 布林带
     boll_upper: float | None = None
     boll_mid: float | None = None
     boll_lower: float | None = None
     boll_width: float | None = None  # 带宽百分比
+    boll_trend: str | None = None  # 上行趋势/下行趋势
     # 量能
     volume_ratio: float | None = None  # 量比（今日成交量/5日均量）
     volume_ma5: float | None = None
@@ -313,6 +318,67 @@ def _calculate_boll(
     width = (upper - lower) / mid * 100 if mid > 0 else 0
 
     return upper, mid, lower, width
+
+
+def _kdj_spread_trend(
+    k_values: list[float],
+    d_values: list[float],
+    lookback: int = 3,
+    min_gap: float = 5.0,
+) -> str | None:
+    """判断 K/D 线间距最近是否持续放大或收缩。
+
+    只比较绝对值，方向由 kdj_spread 的正负单独表达。用窗口内峰值与整体
+    变化幅度过滤噪声，这样从大开口收敛到贴近零轴仍能识别为收缩；只要求
+    最新间距足够大时会漏掉这类收敛末段。
+
+    Args:
+        k_values (list[float]): K 值序列，按时间从旧到新排列。
+        d_values (list[float]): D 值序列，与 k_values 等长。
+        lookback (int): 参与判断的交易日数，默认 3。
+        min_gap (float): 窗口内有效开口及整体变化的阈值，默认 5。
+    Returns:
+        str | None: "开口扩大"、"开口收缩"，不成立时为 None。
+    """
+    if lookback < 2 or len(k_values) < lookback or len(d_values) < lookback:
+        return None
+
+    gaps = [abs(k - d) for k, d in zip(k_values[-lookback:], d_values[-lookback:])]
+    if max(gaps) < min_gap or abs(gaps[-1] - gaps[0]) < min_gap:
+        return None
+    if all(b > a for a, b in zip(gaps, gaps[1:])):
+        return "开口扩大"
+    if all(b < a for a, b in zip(gaps, gaps[1:])):
+        return "开口收缩"
+    return None
+
+
+def _boll_trend(closes: list[float], period: int = 20, lookback: int = 3) -> str | None:
+    """按中轨斜率与收盘价位置判断布林带趋势。
+
+    中轨斜率提供增量信息；仅用收盘价在 20 日线上/下会与均线排列评分重复。
+    两者方向一致时才给出趋势标签。
+
+    Args:
+        closes (list[float]): 收盘价序列，按时间从旧到新排列。
+        period (int): 中轨周期，默认 20。
+        lookback (int): 中轨斜率的观察交易日数，默认 3。
+    Returns:
+        str | None: "上行趋势"、"下行趋势"，不一致或数据不足时为 None。
+    """
+    if period <= 1 or lookback < 2 or len(closes) < period + lookback - 1:
+        return None
+
+    mids = [
+        sum(closes[i - period + 1 : i + 1]) / period
+        for i in range(period - 1, len(closes))
+    ]
+    trail = mids[-lookback:]
+    if all(b > a for a, b in zip(trail, trail[1:])) and closes[-1] >= mids[-1]:
+        return "上行趋势"
+    if all(b < a for a, b in zip(trail, trail[1:])) and closes[-1] <= mids[-1]:
+        return "下行趋势"
+    return None
 
 
 def _detect_kline_pattern(klines: list[KlineData]) -> str | None:
@@ -594,23 +660,28 @@ class KlineCollector:
 
         # KDJ
         kdj_k, kdj_d, kdj_j = None, None, None
-        kdj_cross = None
+        kdj_cross, kdj_cross_days = None, None
+        kdj_alignment = None
+        kdj_spread, kdj_spread_trend = None, None
         kdj_result = _calculate_kdj(klines)
         if kdj_result:
             k_list, d_list, j_list = kdj_result
             kdj_k = k_list[-1]
             kdj_d = d_list[-1]
             kdj_j = j_list[-1]
-            if kdj_k > kdj_d:
-                kdj_cross = "金叉"
-            else:
-                kdj_cross = "死叉"
+            kdj_spread = kdj_k - kdj_d
+            kdj_spread_trend = _kdj_spread_trend(k_list, d_list)
+            # 与 MACD 统一口径：金叉/死叉是事件，不是 K>D 的长期状态
+            kdj_cross, kdj_cross_days = _detect_cross_within_window(k_list, d_list)
+            kdj_alignment = "K在D上方" if kdj_k > kdj_d else "K在D下方"
 
         # 布林带
         boll_upper, boll_mid, boll_lower, boll_width = None, None, None, None
+        boll_trend = None
         boll_result = _calculate_boll(closes)
         if boll_result:
             boll_upper, boll_mid, boll_lower, boll_width = boll_result
+            boll_trend = _boll_trend(closes)
 
         # 量能分析
         volume_ma5 = _calculate_ma(volumes, 5) if volumes else None
@@ -695,10 +766,15 @@ class KlineCollector:
             kdj_d=kdj_d,
             kdj_j=kdj_j,
             kdj_cross=kdj_cross,
+            kdj_cross_days=kdj_cross_days,
+            kdj_alignment=kdj_alignment,
+            kdj_spread=kdj_spread,
+            kdj_spread_trend=kdj_spread_trend,
             boll_upper=boll_upper,
             boll_mid=boll_mid,
             boll_lower=boll_lower,
             boll_width=boll_width,
+            boll_trend=boll_trend,
             volume_ratio=volume_ratio,
             volume_ma5=volume_ma5,
             volume_ma10=volume_ma10,
@@ -764,13 +840,14 @@ class KlineCollector:
 
         # KDJ 状态
         kdj_status = None
-        if indicators.kdj_k is not None and indicators.kdj_d is not None:
+        kdj_state = indicators.kdj_cross or indicators.kdj_alignment
+        if kdj_state:
             if indicators.kdj_j is not None and indicators.kdj_j > 100:
-                kdj_status = f"{indicators.kdj_cross}/超买"
+                kdj_status = f"{kdj_state}/超买"
             elif indicators.kdj_j is not None and indicators.kdj_j < 0:
-                kdj_status = f"{indicators.kdj_cross}/超卖"
+                kdj_status = f"{kdj_state}/超卖"
             else:
-                kdj_status = indicators.kdj_cross
+                kdj_status = kdj_state
 
         # 布林带状态
         boll_status = None
@@ -825,12 +902,18 @@ class KlineCollector:
             "kdj_d": indicators.kdj_d,
             "kdj_j": indicators.kdj_j,
             "kdj_status": kdj_status,
+            "kdj_cross": indicators.kdj_cross,
+            "kdj_cross_days": indicators.kdj_cross_days,
+            "kdj_alignment": indicators.kdj_alignment,
+            "kdj_spread": indicators.kdj_spread,
+            "kdj_spread_trend": indicators.kdj_spread_trend,
             # 布林带
             "boll_upper": indicators.boll_upper,
             "boll_mid": indicators.boll_mid,
             "boll_lower": indicators.boll_lower,
             "boll_width": indicators.boll_width,
             "boll_status": boll_status,
+            "boll_trend": indicators.boll_trend,
             # 量能
             "volume_ratio": indicators.volume_ratio,
             "volume_trend": indicators.volume_trend,

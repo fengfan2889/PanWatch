@@ -75,19 +75,29 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     addItem('rsiNeutral')
   }
 
-  // KDJ
-  if (s.kdj_status?.includes('金叉')) {
+  // KDJ：真实穿越后的两日内才算金叉/死叉，否则再看开口变化，避免陈旧交叉重复计分
+  if (s.kdj_cross === '金叉') {
     addItem('kdjGolden', 1, 'kdjGolden')
-  }
-  if (s.kdj_status?.includes('死叉')) {
+  } else if (s.kdj_cross === '死叉') {
     addItem('kdjDeath', -1, 'kdjDeath')
+  } else if (s.kdj_spread_trend && typeof s.kdj_spread === 'number') {
+    const bullish = s.kdj_spread >= 0
+    if (s.kdj_spread_trend === '开口扩大') {
+      addItem(bullish ? 'kdjSpreadExpandBull' : 'kdjSpreadExpandBear', bullish ? 1 : -1)
+    } else {
+      addItem(bullish ? 'kdjSpreadContractBull' : 'kdjSpreadContractBear', bullish ? -1 : 1)
+    }
   }
 
-  // BOLL
+  // BOLL：突破/跌破优先；通道内再按中轨趋势计分，避免重复
   if (s.boll_status?.includes('突破上轨')) {
     addItem('bollUpper', 1, 'bollUpper')
   } else if (s.boll_status?.includes('跌破下轨')) {
     addItem('bollLower', -1, 'bollLower')
+  } else if (s.boll_trend === '上行趋势') {
+    addItem('bollUpTrend', 1)
+  } else if (s.boll_trend === '下行趋势') {
+    addItem('bollDownTrend', -1)
   }
 
   // Volume

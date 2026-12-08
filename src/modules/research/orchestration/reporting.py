@@ -104,7 +104,7 @@ def build_report(agent_name, research, *, securities=(), evidence=(), scope=(), 
             if statements:
                 lines.append(f"**{label}：** " + "；".join(statements))
             elif domain == "technical" and indicators:
-                values = [str(indicators[k]) for k in ("trend", "macd_status", "macd_hist_trend", "macd_hist_reversal", "rsi_status", "volume_trend") if indicators.get(k)]
+                values = [str(indicators[k]) for k in ("trend", "macd_status", "macd_hist_trend", "macd_hist_reversal", "rsi_status", "kdj_status", "kdj_cross", "kdj_alignment", "kdj_spread_trend", "boll_status", "boll_trend", "volume_trend") if indicators.get(k)]
                 lines.append(f"**{label}：** " + (" · ".join(values) or tr("仅有指标快照，未形成可采纳的分析。", "Indicators only; no accepted assessment.")))
             else:
                 candidates = [a for a in latest.values() if a["role"] == domain and
