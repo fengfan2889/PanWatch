@@ -32,19 +32,27 @@ public final class TokenStore {
         }
     }
 
-    /** EDT 可安全调用 */
+    /**
+     * 读当前 token，EDT 可安全调用（只读 volatile 字段，不碰磁盘）。
+     *
+     * @return token，未登录或已过期清空后为 null
+     */
     public String get() {
         return token;
     }
 
-    /** 只在后台线程调用 */
+    /**
+     * 更新 token 并落盘，只在后台线程调用。
+     *
+     * @param newToken 新 token
+     */
     public void set(String newToken) {
         token = newToken;
         loaded = true;
         Credentials.setToken(newToken);
     }
 
-    /** 只在后台线程调用 */
+    /** 清空内存和 PasswordSafe 里的 token，只在后台线程调用 */
     public void clear() {
         token = null;
         loaded = true;

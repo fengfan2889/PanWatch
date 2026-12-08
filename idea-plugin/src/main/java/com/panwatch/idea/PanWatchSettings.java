@@ -36,6 +36,9 @@ public final class PanWatchSettings implements PersistentStateComponent<PanWatch
 
     private State state = new State();
 
+    /**
+     * @return 应用级单例
+     */
     public static PanWatchSettings getInstance() {
         return ApplicationManager.getApplication().getService(PanWatchSettings.class);
     }
@@ -74,6 +77,12 @@ public final class PanWatchSettings implements PersistentStateComponent<PanWatch
         }
     }
 
+    /**
+     * 把配置里的成本结转方式收敛成 fifo / lifo，未知值按后进先出。
+     *
+     * @param raw 原始配置值，可能为 null
+     * @return 规范化结果
+     */
     public static String normalizeCostMethod(String raw) {
         String value = raw == null ? "" : raw.trim().toLowerCase();
         // 空值（包括老配置里没有这个字段）按插件默认：后进先出
@@ -125,6 +134,16 @@ public final class PanWatchSettings implements PersistentStateComponent<PanWatch
         return state.autoRelogin;
     }
 
+    /**
+     * 一次性写入设置页的所有字段，内部会做规范化和边界收敛。
+     *
+     * @param baseUrl        服务器地址
+     * @param username       用户名
+     * @param accountId      账户 id，-1 表示全部账户
+     * @param refreshSeconds 自动刷新间隔，负数会收敛到 0（关闭）
+     * @param autoRelogin    token 失效时是否用保存的密码自动重登
+     * @param costMethod     成本结转方式 fifo / lifo
+     */
     public void update(String baseUrl, String username, int accountId, int refreshSeconds,
                        boolean autoRelogin, String costMethod) {
         state.baseUrl = normalizeBaseUrl(baseUrl);
@@ -149,6 +168,12 @@ public final class PanWatchSettings implements PersistentStateComponent<PanWatch
         state.visibleColumns = keys == null ? "" : keys;
     }
 
+    /**
+     * 去掉首尾空格和末尾斜杠，空值回退到默认服务器。
+     *
+     * @param raw 原始地址
+     * @return 规范化后的地址
+     */
     public static String normalizeBaseUrl(String raw) {
         if (raw == null || raw.isBlank()) {
             return DEFAULT_BASE_URL;

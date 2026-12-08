@@ -8,6 +8,10 @@ import com.intellij.ui.content.ContentFactory;
 import com.panwatch.idea.ui.PositionPanel;
 import org.jetbrains.annotations.NotNull;
 
+/**
+ * 注册 IDEA 右侧工具窗口，把 {@link PositionPanel} 挂进去。
+ * Content 的 disposer 指向面板，窗口关闭时定时任务才会一起停掉。
+ */
 public class PanWatchToolWindowFactory implements ToolWindowFactory {
 
     @Override

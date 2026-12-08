@@ -1,5 +1,9 @@
 package com.panwatch.idea.api;
 
+/**
+ * 后端请求失败：status 为 0 表示根本没连上（网络错误），
+ * errorCode 用机器可读的原因，message 给界面直接展示。
+ */
 public class ApiException extends Exception {
 
     private final int status;
@@ -11,10 +15,16 @@ public class ApiException extends Exception {
         this.errorCode = errorCode;
     }
 
+    /**
+     * @return HTTP 状态码；0 表示网络层失败
+     */
     public int getStatus() {
         return status;
     }
 
+    /**
+     * @return 机器可读的错误码，如 auth_required / network_error
+     */
     public String getErrorCode() {
         return errorCode;
     }
@@ -32,6 +42,12 @@ public class ApiException extends Exception {
         return status == 0;
     }
 
+    /**
+     * 构造一个网络层异常（状态码固定为 0）。
+     *
+     * @param message 给用户看的错误描述
+     * @return 网络异常
+     */
     public static ApiException network(String message) {
         return new ApiException(0, "network_error", message);
     }

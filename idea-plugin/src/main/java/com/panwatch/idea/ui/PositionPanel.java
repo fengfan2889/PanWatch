@@ -41,6 +41,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * 工具窗口的主面板：上方持仓表，下方详情区（交易历史 / AI 分析）。
+ * 定时刷新与倒计时都在自己手里，dispose 时必须停掉，防止窗口关闭后还在请求。
+ */
 public class PositionPanel extends JPanel implements Disposable {
 
     private final Project project;

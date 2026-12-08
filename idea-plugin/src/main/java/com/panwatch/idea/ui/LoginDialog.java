@@ -20,6 +20,10 @@ import javax.swing.JPanel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 
+/**
+ * 登录弹窗：拿用户名密码换 token，成功后写 PasswordSafe 并回填设置。
+ * 网络请求放后台线程，避免卡住 EDT；失败时把后端错误直接显示在弹窗里。
+ */
 public class LoginDialog extends DialogWrapper {
 
     private final JBTextField baseUrlField = new JBTextField();

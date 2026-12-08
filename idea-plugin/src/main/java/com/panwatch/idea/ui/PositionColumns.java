@@ -88,10 +88,19 @@ public final class PositionColumns {
     private PositionColumns() {
     }
 
+    /**
+     * @return 默认可见列
+     */
     public static List<Column> defaults() {
         return parse(DEFAULT_VISIBLE);
     }
 
+    /**
+     * 按 key 查列定义。
+     *
+     * @param key 列 key
+     * @return 列定义，未知 key 返回 null
+     */
     public static Column byKey(String key) {
         for (Column c : ALL) {
             if (c.key.equals(key)) {
@@ -127,6 +136,12 @@ public final class PositionColumns {
         return result;
     }
 
+    /**
+     * 把列列表序列化成逗号分隔的 key，用于持久化。
+     *
+     * @param columns 列列表
+     * @return 逗号分隔的 key
+     */
     public static String keys(List<Column> columns) {
         StringBuilder sb = new StringBuilder();
         for (Column c : columns) {

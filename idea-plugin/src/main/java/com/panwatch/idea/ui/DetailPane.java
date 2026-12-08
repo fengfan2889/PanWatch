@@ -185,10 +185,16 @@ public final class DetailPane extends JPanel {
         return button;
     }
 
+    /**
+     * @return 当前模式：MODE_NONE / MODE_HISTORY / MODE_ANALYSIS
+     */
     public int getMode() {
         return mode;
     }
 
+    /**
+     * @return 详情区当前指向的持仓，未选中时为 null
+     */
     public Position getPosition() {
         return position;
     }
@@ -201,6 +207,9 @@ public final class DetailPane extends JPanel {
         closeButton.addActionListener(e -> action.run());
     }
 
+    /**
+     * 收起详情并作废在途请求：generation 自增后，旧回包回来会被丢弃。
+     */
     public void clear() {
         generation++;
         position = null;
@@ -214,6 +223,11 @@ public final class DetailPane extends JPanel {
         updateButtons();
     }
 
+    /**
+     * 展示某只股票的交易历史；同一只股票重复点会复用已拉到的流水，不重复请求。
+     *
+     * @param p 目标持仓
+     */
     public void showHistory(Position p) {
         if (p == null) {
             return;
@@ -259,6 +273,11 @@ public final class DetailPane extends JPanel {
         });
     }
 
+    /**
+     * 展示某只股票的 AI 分析，每次切换都会重新请求建议。
+     *
+     * @param p 目标持仓
+     */
     public void showAnalysis(Position p) {
         if (p == null) {
             return;

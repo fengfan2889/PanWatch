@@ -22,6 +22,10 @@ public final class PositionCellRenderer extends DefaultTableCellRenderer {
         this.model = model;
     }
 
+    /**
+     * 单元格渲染：对齐、涨跌色、链接色都从列定义取；
+     * 排序/过滤后的视图坐标先转成模型坐标，再拿对应的列和行。
+     */
     @Override
     public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
                                                    boolean hasFocus, int row, int column) {

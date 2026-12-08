@@ -11,16 +11,30 @@ public final class AnalysisHtml {
     private AnalysisHtml() {
     }
 
+    /**
+     * @return 加载中的占位 HTML
+     */
     public static String loading() {
         return HtmlTheme.open() + "<p style='margin:6px 0'><font color='" + HtmlTheme.muted()
                 + "'>加载 AI 分析…</font></p>" + HtmlTheme.close();
     }
 
+    /**
+     * @param message 失败原因，null 时显示「未知错误」
+     * @return 错误提示 HTML
+     */
     public static String error(String message) {
         return HtmlTheme.open() + "<p style='margin:6px 0'><font color='" + HtmlTheme.up() + "'>加载失败："
                 + UiUtils.escapeHtml(message == null ? "未知错误" : message) + "</font></p>" + HtmlTheme.close();
     }
 
+    /**
+     * 渲染 AI 分析区：顶部结论，下面按时间倒序列出各条建议的正文。
+     *
+     * @param position 持仓，提供名称/代码/现价
+     * @param list     建议列表；为空时显示「暂无分析」
+     * @return 分析区 HTML
+     */
     public static String build(Position position, List<Suggestion> list) {
         StringBuilder h = new StringBuilder(HtmlTheme.open());
 

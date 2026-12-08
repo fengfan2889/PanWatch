@@ -20,24 +20,43 @@ public final class TradeHistoryHtml {
     private TradeHistoryHtml() {
     }
 
+    /**
+     * @return 加载中的占位 HTML
+     */
     public static String loading() {
         return HtmlTheme.open() + "<p style='margin:6px 0'><font color='" + HtmlTheme.muted()
                 + "'>加载交易历史…</font></p>" + HtmlTheme.close();
     }
 
+    /**
+     * @param message 失败原因，null 时显示「未知错误」
+     * @return 错误提示 HTML
+     */
     public static String error(String message) {
         return HtmlTheme.open() + "<p style='margin:6px 0'><font color='" + HtmlTheme.up() + "'>加载失败："
                 + UiUtils.escapeHtml(message == null ? "未知错误" : message) + "</font></p>" + HtmlTheme.close();
     }
 
+    /**
+     * 用默认口径渲染，且不高亮任何行。
+     *
+     * @param position     持仓（提供现价），可为 null
+     * @param transactions 原始流水
+     * @return 交易历史 HTML
+     */
     public static String build(Position position, List<Transaction> transactions) {
         return build(position, transactions, -1L, TradeFlow.DEFAULT_METHOD);
     }
 
     /**
+     * 渲染完整的交易历史页：指标卡、买卖汇总、持仓段、交易历史段。
+     *
+     * @param position     持仓（提供现价和名称），可为 null
+     * @param transactions 原始流水；为空时返回「还没有交易流水」提示
      * @param selectedTxId 被点中的流水 id，-1 表示没有选中；
      *                     选中行和与它有配对关系的买卖行会高亮
      * @param method       成本结转方式 fifo / lifo
+     * @return 交易历史 HTML
      */
     public static String build(Position position, List<Transaction> transactions, long selectedTxId, String method) {
         StringBuilder h = new StringBuilder(HtmlTheme.open());

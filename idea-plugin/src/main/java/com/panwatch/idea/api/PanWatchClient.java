@@ -45,6 +45,14 @@ public final class PanWatchClient {
 
     // ---------- 认证 ----------
 
+    /**
+     * 用用户名密码换 token，成功后客户端后续请求都带上它。
+     *
+     * @param username 用户名
+     * @param password 密码
+     * @return 服务端签发的 token
+     * @throws ApiException 登录失败或响应里没有 token
+     */
     public String login(String username, String password) throws ApiException {
         JsonObject body = new JsonObject();
         body.addProperty("username", username);
@@ -60,17 +68,34 @@ public final class PanWatchClient {
         return newToken;
     }
 
+    /**
+     * 查询服务端是否已完成初始化（首次使用需要设置管理员）。
+     *
+     * @return 已初始化返回 true
+     * @throws ApiException 请求失败
+     */
     public boolean isInitialized() throws ApiException {
         JsonElement data = get("/api/auth/status");
         return data != null && data.isJsonObject() && optBool(data.getAsJsonObject(), "initialized");
     }
 
+    /**
+     * 探活：只关心请求能不能通，不看返回体。
+     *
+     * @throws ApiException 地址不可达或服务端报错
+     */
     public void health() throws ApiException {
         get("/api/health");
     }
 
     // ---------- 业务数据 ----------
 
+    /**
+     * 拉取所有交易账户，用于工具栏的账户下拉框。
+     *
+     * @return 账户列表；名称为空时用「账户 id」兜底
+     * @throws ApiException 请求失败
+     */
     public List<Account> accounts() throws ApiException {
         JsonElement data = get("/api/accounts");
         List<Account> result = new ArrayList<>();
@@ -93,6 +118,13 @@ public final class PanWatchClient {
         return result;
     }
 
+    /**
+     * 拉取未平仓持仓。
+     *
+     * @param accountId 账户 id；小于等于 0 表示全部账户
+     * @return 持仓列表；后端没给现价时 currentPrice 为 0
+     * @throws ApiException 请求失败
+     */
     public List<Position> positions(int accountId) throws ApiException {
         StringBuilder path = new StringBuilder("/api/live-trading/positions?status=open");
         if (accountId > 0) {
@@ -129,6 +161,14 @@ public final class PanWatchClient {
         return result;
     }
 
+    /**
+     * 拉取某只股票的全部原始流水，按时间升序，供 FIFO/LIFO 配对使用。
+     *
+     * @param symbol    股票代码
+     * @param accountId 账户 id；小于等于 0 表示全部账户
+     * @return 成交流水列表
+     * @throws ApiException 请求失败
+     */
     public List<Transaction> transactions(String symbol, int accountId) throws ApiException {
         StringBuilder path = new StringBuilder("/api/live-trading/transactions?symbol=")
                 .append(urlEncode(symbol));
@@ -167,6 +207,10 @@ public final class PanWatchClient {
     /**
      * 批量补行情。后端持仓的 current_price 依赖调度器刷新，可能为 null，
      * 插件自己拉一次行情，保证现价/浮盈可用。
+     *
+     * @param positions 待补行情的持仓；无代码的会被跳过
+     * @return 以股票代码为键的报价表；没拿到行情的代码不会出现在结果里
+     * @throws ApiException 请求失败
      */
     public java.util.Map<String, com.panwatch.idea.model.Quote> quotes(List<Position> positions) throws ApiException {
         java.util.Map<String, com.panwatch.idea.model.Quote> result = new java.util.HashMap<>();
@@ -207,6 +251,14 @@ public final class PanWatchClient {
         return result;
     }
 
+    /**
+     * 拉取某只股票最近的 AI 建议，只取未过期的前 5 条。
+     *
+     * @param symbol 股票代码
+     * @param market 市场标识，可为空
+     * @return 建议列表，新的在前
+     * @throws ApiException 请求失败
+     */
     public List<Suggestion> suggestions(String symbol, String market) throws ApiException {
         String path = "/api/suggestions/" + urlEncode(symbol)
                 + "?limit=5&include_expired=false"

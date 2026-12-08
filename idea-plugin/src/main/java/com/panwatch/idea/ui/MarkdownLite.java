@@ -9,6 +9,12 @@ public final class MarkdownLite {
     private MarkdownLite() {
     }
 
+    /**
+     * 把 AI 回复转成 Swing 能渲染的 HTML。
+     *
+     * @param markdown 原始 Markdown；空内容返回「（无内容）」
+     * @return HTML 片段
+     */
     public static String toHtml(String markdown) {
         if (markdown == null || markdown.isBlank()) {
             return "<p style='color:" + HtmlTheme.muted() + "'>（无内容）</p>";

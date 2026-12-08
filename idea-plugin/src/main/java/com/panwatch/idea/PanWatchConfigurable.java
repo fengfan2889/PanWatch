@@ -22,6 +22,10 @@ import javax.swing.JPanel;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 
+/**
+ * IDEA Settings → Tools → PanWatch 页：服务器、账号、刷新间隔、成本结转等配置。
+ * 密码单独存 PasswordSafe，这里只保存用户名；改完地址可先测试连接再保存。
+ */
 public class PanWatchConfigurable implements Configurable {
 
     private final JBTextField baseUrlField = new JBTextField();
@@ -35,6 +39,9 @@ public class PanWatchConfigurable implements Configurable {
     private String originalBaseUrl = "";
     private String originalUsername = "";
 
+    /**
+     * @return 设置树里显示的页名
+     */
     @Override
     public String getDisplayName() {
         return "PanWatch";
@@ -83,6 +90,9 @@ public class PanWatchConfigurable implements Configurable {
         });
     }
 
+    /**
+     * 只比较能直接看出差异的字段；密码框留空表示沿用旧密码，不参与比较。
+     */
     @Override
     public boolean isModified() {
         PanWatchSettings settings = PanWatchSettings.getInstance();
@@ -94,6 +104,12 @@ public class PanWatchConfigurable implements Configurable {
                 || passwordField.getPassword().length > 0;
     }
 
+    /**
+     * 校验并落盘设置。密码留空表示不修改；地址或用户名变了会清 token，
+     * 否则新服务器会拿着旧 token 请求，一直 401。
+     *
+     * @throws ConfigurationException 刷新间隔不是整数/越界，或用户名为空
+     */
     @Override
     public void apply() throws ConfigurationException {
         String baseUrl = PanWatchSettings.normalizeBaseUrl(baseUrlField.getText());
@@ -125,6 +141,9 @@ public class PanWatchConfigurable implements Configurable {
         passwordField.setText("");
     }
 
+    /**
+     * 从配置回填表单，并记下原始地址/用户名，供 apply 时判断是否需要清 token。
+     */
     @Override
     public void reset() {
         PanWatchSettings settings = PanWatchSettings.getInstance();

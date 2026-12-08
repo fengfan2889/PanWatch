@@ -11,6 +11,9 @@ public final class HtmlTheme {
     private HtmlTheme() {
     }
 
+    /**
+     * @return 当前 IDEA 主题是否为暗色
+     */
     public static boolean dark() {
         return !JBColor.isBright();
     }
@@ -88,10 +91,16 @@ public final class HtmlTheme {
         return value > 0 ? up() : down();
     }
 
+    /**
+     * @return HTML 文档开头，正文颜色跟随主题
+     */
     public static String open() {
         return "<html><body text='" + text() + "'>";
     }
 
+    /**
+     * @return HTML 文档结尾
+     */
     public static String close() {
         return "</body></html>";
     }

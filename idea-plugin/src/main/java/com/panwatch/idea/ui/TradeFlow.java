@@ -23,14 +23,28 @@ public final class TradeFlow {
     /** 股数是浮点累加出来的，容差用来忽略舍入残差，否则会把 0 股当成还有持仓 */
     private static final double EPS = 1e-9;
 
+    /**
+     * @param method fifo / lifo，大小写和首尾空格都容忍
+     * @return 是后进先出返回 true
+     */
     public static boolean isLifo(String method) {
         return LIFO.equalsIgnoreCase(method == null ? "" : method.trim());
     }
 
+    /**
+     * 把任意输入收敛成 fifo 或 lifo，未知值按 fifo 处理。
+     *
+     * @param method 原始成本结转方式
+     * @return 规范化的方式
+     */
     public static String normalizeMethod(String method) {
         return isLifo(method) ? LIFO : FIFO;
     }
 
+    /**
+     * @param method 成本结转方式
+     * @return 给界面显示的中文标签
+     */
     public static String methodLabel(String method) {
         return isLifo(method) ? "后进先出 LIFO" : "先进先出 FIFO";
     }
@@ -86,11 +100,23 @@ public final class TradeFlow {
     private TradeFlow() {
     }
 
+    /**
+     * 用插件默认口径（后进先出）做配对。
+     *
+     * @param transactions 原始流水
+     * @return 配对结果
+     */
     public static TradeFlow match(List<Transaction> transactions) {
         return match(transactions, DEFAULT_METHOD);
     }
 
-    /** method: fifo 从最早的批次开始消耗，lifo 从最近的批次开始消耗 */
+    /**
+     * 按指定口径把买卖流水配对成持仓与已实现盈亏。
+     *
+     * @param transactions 原始流水，内部会按日期和 id 重新排序
+     * @param method       fifo 从最早的批次开始消耗，lifo 从最近的批次开始消耗
+     * @return 配对结果，openQty/openCost 为当前剩余持仓
+     */
     public static TradeFlow match(List<Transaction> transactions, String method) {
         boolean lifo = isLifo(method);
         TradeFlow flow = new TradeFlow();
@@ -189,6 +215,9 @@ public final class TradeFlow {
     /**
      * 汇总口径和 Web 端一致：金额用流水的实际收付（买入含费、卖出已扣费），
      * 均价按成交价算，累计盈亏 = 已实现 + 当前持仓浮盈。
+     *
+     * @param currentPrice 现价；小于等于 0 表示拿不到行情，浮盈相关字段返回 null 由界面显示 --
+     * @return 汇总指标
      */
     public Stats stats(double currentPrice) {
         Stats s = new Stats();
@@ -253,6 +282,12 @@ public final class TradeFlow {
         return s;
     }
 
+    /**
+     * 从 ISO 时间串里截出 yyyy-MM-dd；空值返回空串。
+     *
+     * @param iso 时间串
+     * @return 日期部分
+     */
     public static String day(String iso) {
         if (iso == null || iso.isBlank()) {
             return "";
