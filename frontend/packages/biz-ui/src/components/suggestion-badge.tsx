@@ -189,7 +189,7 @@ export function SuggestionBadge({
       <>
         <div className="pt-3 border-t border-border/30">
           <div className="flex items-start gap-3">
-            <div className="shrink-0 flex items-center gap-2">
+            <div className="shrink-0 flex items-center gap-3">
               {isAI && showTechnicalCompanion && (
                 <TechnicalBadge
                   label={technicalLabel(tech)}
@@ -348,7 +348,7 @@ export function SuggestionBadge({
           <TechnicalBadge
             label={technicalLabel(tech)}
             tone={technicalToneFromSuggestionAction(tech.action, tech.action_label)}
-            size={compact ? 'sm' : 'md'}
+            size="md"
             onClick={(e) => {
               e.stopPropagation()
               setKlineDialogOpen(true)
@@ -380,7 +380,7 @@ export function SuggestionBadge({
   return (
     <>
       <div className="inline-flex flex-col items-start gap-0.5">
-        <div className="inline-flex items-center gap-1">
+        <div className="inline-flex items-center gap-2">
           {showTechnicalCompanion && !isTechnical && (
             (() => {
               const tech = kline ? buildKlineSuggestion(kline as any, hasPosition, klineTr) : null
@@ -388,7 +388,7 @@ export function SuggestionBadge({
                 <TechnicalBadge
                   label={technicalLabel(tech)}
                   tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
-                  size={compact ? 'sm' : 'md'}
+                  size="md"
                   onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
                   title={tr('technicalTitle')}
                 />
@@ -401,7 +401,7 @@ export function SuggestionBadge({
             actionLabel={localizedAction(suggestion.action, suggestion.action_label)}
             isAI={isAI}
             isExpired={!!suggestion.is_expired}
-            size={compact ? 'sm' : 'md'}
+            size="md"
             onClick={(e) => {
               e.stopPropagation()
               if (isTechnical) setKlineDialogOpen(true)

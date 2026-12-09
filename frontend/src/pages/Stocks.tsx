@@ -1566,8 +1566,10 @@ export default function StocksPage() {
       const key = `${(tx.stock_market || 'CN').toUpperCase()}:${tx.stock_symbol}`
       const cur = map.get(key) || { buy: 0, sell: 0, firstAt: null, lastAt: null }
       if (tx.direction === 'sell') cur.sell += 1
-      else cur.buy += 1
-      if (tx.trade_date && (!cur.firstAt || tx.trade_date < cur.firstAt)) cur.firstAt = tx.trade_date
+      else {
+        cur.buy += 1
+        if (tx.trade_date && (!cur.firstAt || tx.trade_date < cur.firstAt)) cur.firstAt = tx.trade_date
+      }
       if (tx.trade_date && (!cur.lastAt || tx.trade_date > cur.lastAt)) cur.lastAt = tx.trade_date
       map.set(key, cur)
     }
@@ -1597,9 +1599,9 @@ export default function StocksPage() {
       case 'change_pct':
         return quote?.change_pct ?? null
       case 'build_time':
-        return txStats?.firstAt || stats?.openedAt || null
+        return (txStats?.buy || 0) > 0 ? (txStats?.firstAt || stats?.openedAt || null) : null
       case 'close_time':
-        return held ? null : (txStats?.lastAt || stats?.closedAt || null)
+        return held || (txStats?.buy || 0) === 0 ? null : (txStats?.lastAt || stats?.closedAt || null)
       case 'cumulative_pnl': {
         const hasPnl = !!stats || position?.pnl != null
         return hasPnl ? (stats?.pnl || 0) + (position?.pnl || 0) : null
@@ -2091,7 +2093,7 @@ export default function StocksPage() {
                           <thead>
                             <tr className="border-b border-border/30 bg-accent/20">
                               {renderSortableTh('symbol', stockT('stocksPage.messages.stock'), 'left', 'w-[1%] whitespace-nowrap')}
-                              {renderSortableTh('radar', stockT('stocksPage.messages.radar'), 'left', 'w-[116px]')}
+                              {renderSortableTh('radar', stockT('stocksPage.messages.radar'), 'left', 'w-[140px]')}
                               {renderSortableTh('current_price', stockT('stocksPage.messages.currentPrice'))}
                               {renderSortableTh('change_pct', stockT('stocksPage.messages.change'))}
                               {renderSortableTh('cost_price', stockT('stocksPage.messages.cost'))}
@@ -2170,7 +2172,7 @@ export default function StocksPage() {
                                         return <span className="text-[10px] text-muted-foreground/50">-</span>
                                       }
                                       return (
-                                        <div className="flex w-[84px] flex-col items-start gap-0.5">
+                                        <div className="flex w-[104px] flex-col items-start gap-1">
                                           {(suggestion || kline) && (
                                             <SuggestionBadge
                                               suggestion={suggestion}
@@ -2525,7 +2527,7 @@ export default function StocksPage() {
                 <thead>
                   <tr className="border-b border-border/30 bg-accent/20">
                     {renderWatchlistTh('symbol', stockT('stocksPage.messages.stock'), 'left', 'w-[1%] whitespace-nowrap')}
-                    {renderWatchlistTh('radar', stockT('stocksPage.messages.radar'), 'left', 'w-[116px]')}
+                    {renderWatchlistTh('radar', stockT('stocksPage.messages.radar'), 'left', 'w-[140px]')}
                     {renderWatchlistTh('holding', stockT('stocksPage.messages.holding'), 'center', 'w-[64px]')}
                     {renderWatchlistTh('current_price', stockT('stocksPage.messages.currentPrice'), 'right', 'w-[88px]')}
                     {renderWatchlistTh('change_pct', stockT('stocksPage.messages.change'), 'right', 'w-[78px]')}
@@ -2562,8 +2564,9 @@ export default function StocksPage() {
                       const cumulativePnl = (stats?.pnl || 0) + (position?.pnl || 0)
                       const hasPnl = !!stats || position?.pnl != null
                       const radarScore = kline ? buildKlineSuggestion(kline as any, held, () => '').score : null
-                      const openedAt = txStats?.firstAt || stats?.openedAt || null
-                      const closedAt = held ? null : (txStats?.lastAt || stats?.closedAt || null)
+                      const hasBuy = (txStats?.buy || 0) > 0
+                      const openedAt = hasBuy ? (txStats?.firstAt || stats?.openedAt || null) : null
+                      const closedAt = held || !hasBuy ? null : (txStats?.lastAt || stats?.closedAt || null)
                       const buyCount = txStats?.buy ?? 0
                       const sellCount = txStats?.sell ?? 0
                       return (
@@ -2625,7 +2628,7 @@ export default function StocksPage() {
                           </td>
                           <td className="px-3 py-2.5 align-middle">
                             {(suggestion || kline || radarScore != null) ? (
-                              <div className="flex w-[84px] flex-col items-start gap-0.5">
+                              <div className="flex w-[104px] flex-col items-start gap-1">
                                 {(suggestion || kline) && (
                                   <SuggestionBadge
                                     suggestion={suggestion}
@@ -2656,13 +2659,13 @@ export default function StocksPage() {
                           <td className={`px-3 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
                             {quote?.change_pct != null ? `${quote.change_pct >= 0 ? '+' : ''}${quote.change_pct.toFixed(2)}%` : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[11px] text-muted-foreground">{formatTradeDay(openedAt) || '—'}</td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[11px] text-muted-foreground">{formatTradeDay(closedAt) || '—'}</td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[11px] text-muted-foreground">{hasBuy ? (formatTradeDay(openedAt) || '-') : ''}</td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[11px] text-muted-foreground">{!hasBuy ? '' : (held || !closedAt ? '-' : formatTradeDay(closedAt))}</td>
                           <td className={`px-3 py-2.5 text-right font-mono text-[12px] ${marketSignTextClass(cumulativePnl)}`}>
-                            {hasPnl ? `${cumulativePnl >= 0 ? '+' : ''}${formatMoney(cumulativePnl)}` : '—'}
+                            {!hasBuy ? '' : hasPnl ? `${cumulativePnl >= 0 ? '+' : ''}${formatMoney(cumulativePnl)}` : '-'}
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[10px] text-muted-foreground">
-                            {sellCount}/{buyCount}
+                            {hasBuy ? `${sellCount}/${buyCount}` : ''}
                           </td>
                           <td className="px-3 py-2.5 text-center">
                             {style ? (

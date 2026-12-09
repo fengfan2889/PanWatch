@@ -16,7 +16,7 @@ export const suggestionActionColors: Record<SuggestionAction, string> = {
   hold: 'bg-amber-500 text-white',
   watch: 'bg-slate-500 text-white',
   alert: 'bg-blue-500 text-white',
-  avoid: 'bg-red-600 text-white',
+  avoid: 'bg-slate-800 text-white',
 }
 
 export function normalizeSuggestionAction(action?: string, label?: string): SuggestionAction | null {

@@ -17,7 +17,7 @@ const toneClassMap: Record<TechnicalBadgeTone, string> = {
   sell: 'bg-market-down text-white',
   hold: 'bg-amber-500 text-white',
   watch: 'bg-slate-500 text-white',
-  avoid: 'bg-red-600 text-white',
+  avoid: 'bg-slate-800 text-white',
   alert: 'bg-blue-500 text-white',
 }
 
