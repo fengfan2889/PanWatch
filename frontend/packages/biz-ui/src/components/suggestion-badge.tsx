@@ -85,6 +85,7 @@ interface SuggestionBadgeProps {
   market?: string           // 市场（用于技术指标弹窗）
   hasPosition?: boolean     // 是否持仓（用于技术指标弹窗）
   showTechnicalCompanion?: boolean // 是否展示技术指标对照徽章
+  compact?: boolean         // 紧凑模式：小徽章并隐藏来源/时间，用于表格列
 }
 
 // 格式化建议时间（自动转换为本地时区，只显示时:分）
@@ -142,6 +143,7 @@ export function SuggestionBadge({
   market = 'CN',
   hasPosition = false,
   showTechnicalCompanion = true,
+  compact = false,
 }: SuggestionBadgeProps) {
   const { t, i18n } = useTranslation('bizUi')
   const tr = (key: string, options?: Record<string, unknown>) =>
@@ -346,7 +348,7 @@ export function SuggestionBadge({
           <TechnicalBadge
             label={technicalLabel(tech)}
             tone={technicalToneFromSuggestionAction(tech.action, tech.action_label)}
-            size="md"
+            size={compact ? 'sm' : 'md'}
             onClick={(e) => {
               e.stopPropagation()
               setKlineDialogOpen(true)
@@ -385,7 +387,7 @@ export function SuggestionBadge({
             actionLabel={localizedAction(suggestion.action, suggestion.action_label)}
             isAI={isAI}
             isExpired={!!suggestion.is_expired}
-            size="md"
+            size={compact ? 'sm' : 'md'}
             onClick={(e) => {
               e.stopPropagation()
               if (isTechnical) setKlineDialogOpen(true)
@@ -400,7 +402,7 @@ export function SuggestionBadge({
                 <TechnicalBadge
                   label={`${tr('technicalShort')} · ${technicalLabel(tech)}`}
                   tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
-                  size="md"
+                  size={compact ? 'sm' : 'md'}
                   onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
                   title={tr('technicalTitle')}
                 />
@@ -409,7 +411,7 @@ export function SuggestionBadge({
           )}
         </div>
         {/* 来源和时间（显示在徽章下方，仅 AI 建议以增强区分）*/}
-        {isAI && (
+        {isAI && !compact && (
           <div className="mt-1 text-[10px] text-muted-foreground/70">
             {tr('source')}{localizedAgent || 'AI'}{timeStr && ` · ${timeStr}`}
             {suggestion.is_expired && <span className="ml-1 text-amber-600">{tr('expired')}</span>}
