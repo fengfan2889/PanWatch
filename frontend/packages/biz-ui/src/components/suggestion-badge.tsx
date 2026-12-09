@@ -190,6 +190,15 @@ export function SuggestionBadge({
         <div className="pt-3 border-t border-border/30">
           <div className="flex items-start gap-3">
             <div className="shrink-0 flex items-center gap-2">
+              {isAI && showTechnicalCompanion && (
+                <TechnicalBadge
+                  label={technicalLabel(tech)}
+                  tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
+                  size="lg"
+                  onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
+                  title={tr('technicalTitle')}
+                />
+              )}
               <AiSuggestionBadge
                 {...suggestion}
                 action={suggestion.action}
@@ -204,15 +213,6 @@ export function SuggestionBadge({
                 }}
                 title={tr('detailTitle')}
               />
-              {isAI && showTechnicalCompanion && (
-                <TechnicalBadge
-                  label={`${tr('technicalShort')} · ${technicalLabel(tech)}`}
-                  tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
-                  size="lg"
-                  onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
-                  title={tr('technicalTitle')}
-                />
-              )}
             </div>
             <div className="flex-1 min-w-0">
               {suggestion.signal && (
@@ -381,6 +381,20 @@ export function SuggestionBadge({
     <>
       <div className="inline-flex flex-col items-start gap-0.5">
         <div className="inline-flex items-center gap-1">
+          {showTechnicalCompanion && !isTechnical && (
+            (() => {
+              const tech = kline ? buildKlineSuggestion(kline as any, hasPosition, klineTr) : null
+              return (
+                <TechnicalBadge
+                  label={technicalLabel(tech)}
+                  tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
+                  size={compact ? 'sm' : 'md'}
+                  onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
+                  title={tr('technicalTitle')}
+                />
+              )
+            })()
+          )}
           <AiSuggestionBadge
             {...suggestion}
             action={suggestion.action}
@@ -395,20 +409,6 @@ export function SuggestionBadge({
             }}
             title={sourceInfo ? `${sourceInfo} - ${tr('detailTitle')}` : tr('detailTitle')}
           />
-          {showTechnicalCompanion && !isTechnical && (
-            (() => {
-              const tech = kline ? buildKlineSuggestion(kline as any, hasPosition, klineTr) : null
-              return (
-                <TechnicalBadge
-                  label={`${tr('technicalShort')} · ${technicalLabel(tech)}`}
-                  tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
-                  size={compact ? 'sm' : 'md'}
-                  onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
-                  title={tr('technicalTitle')}
-                />
-              )
-            })()
-          )}
         </div>
         {/* 来源和时间（显示在徽章下方，仅 AI 建议以增强区分）*/}
         {isAI && !compact && (
