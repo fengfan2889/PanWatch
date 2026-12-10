@@ -1,7 +1,7 @@
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain } from 'lucide-react'
+import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Star } from 'lucide-react'
 import { withBase } from '@panwatch/api/client'
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
@@ -13,6 +13,7 @@ import {
   loadPortfolioPageQuoteData,
 } from '@/lib/portfolio-page-data'
 import { SuggestionBadge, type SuggestionInfo, type KlineSummary } from '@panwatch/biz-ui/components/suggestion-badge'
+import { StockKlinePanel } from '@panwatch/biz-ui/components/stock-kline-panel'
 import { KlineSummaryDialog } from '@panwatch/biz-ui/components/kline-summary-dialog'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
 import { Button } from '@panwatch/base-ui/components/ui/button'
@@ -306,6 +307,17 @@ export default function StocksPage() {
   const [klineDialogName, setKlineDialogName] = useState<string | undefined>(undefined)
   const [klineDialogHasPosition, setKlineDialogHasPosition] = useState<boolean>(false)
   const [klineDialogInitialSummary, setKlineDialogInitialSummary] = useState<KlineSummary | null>(null)
+  // 右侧 K 线面板：代码/名称/技术徽章/AI 徽章四个入口共用同一个面板，切换只换内容不换位置
+  const [klinePanelTarget, setKlinePanelTarget] = useState<{ symbol: string; market: string; name?: string; hasPosition?: boolean } | null>(null)
+  // 并排布局开关。必须“打开时置位、弹窗关闭时复位”，不能在面板关闭时立刻翻转：
+  // Radix Dialog 在打开状态下切换 modal 会连带把弹窗一起关掉。
+  const [sideLayout, setSideLayout] = useState(false)
+  const openKlinePanel = useCallback((symbol: string, market: string, name?: string, hasPosition?: boolean) => {
+    if (!symbol) return
+    setKlinePanelTarget({ symbol, market: market || 'CN', name, hasPosition: !!hasPosition })
+    setSideLayout(true)
+  }, [])
+  const closeKlinePanel = useCallback(() => setKlinePanelTarget(null), [])
   const [insightOpen, setInsightOpen] = useState(false)
   const [insightSymbol, setInsightSymbol] = useState('')
   const [insightMarket, setInsightMarket] = useState('CN')
@@ -2132,7 +2144,7 @@ export default function StocksPage() {
               <div key={account.id} className="card overflow-hidden">
               {/* Account Header */}
               <div
-                className="flex flex-col md:flex-row md:items-center justify-between p-3 md:p-4 cursor-pointer hover:bg-accent/30 transition-colors gap-2"
+                className="flex flex-col gap-2 p-3 md:min-h-[68px] md:flex-row md:items-center md:justify-between md:p-4 cursor-pointer hover:bg-accent/30 transition-colors"
                 onClick={() => toggleAccountExpanded(account.id)}
               >
                 <div className="flex items-center gap-2 md:gap-3">
@@ -2259,19 +2271,19 @@ export default function StocksPage() {
                                   }}
                                   className={`group hover:bg-accent/30 transition-colors ${i > 0 ? 'border-t border-border/20' : ''} ${draggingPositionId === pos.id ? 'opacity-60' : ''}`}
                                 >
-                                  <td className="px-4 py-2.5 whitespace-nowrap">
+                                  <td className="whitespace-nowrap pl-4 pr-12 py-2.5">
                                     <span className={`text-[9px] px-1 py-0.5 rounded mr-1.5 ${badge.style}`}>{badge.label}</span>
                                     <button
                                       type="button"
                                       className="font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
                                       title={stockT('stocksPage.messages.tradeHistoryTitle')}
-                                      onClick={() => setHistoryStock({ symbol: pos.symbol, name: pos.name })}
+                                      onClick={() => { setHistoryStock({ symbol: pos.symbol, name: pos.name }); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
                                     >
                                       {pos.symbol}
                                     </button>
                                     <button
-                                      className="ml-1.5 text-[12px] text-muted-foreground hover:text-primary"
-                                      onClick={() => openStockDetail(pos.symbol, pos.market, pos.name, true)}
+                                      className="ml-2.5 text-[12px] text-muted-foreground hover:text-primary"
+                                      onClick={() => { openStockDetail(pos.symbol, pos.market, pos.name, true); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
                                     >
                                       {pos.name}
                                       {pos.asset_type === 'etf' && <Badge variant="secondary" className="ml-1">{stockT('stocksPage.assetTypes.etf')}</Badge>}
@@ -2295,6 +2307,8 @@ export default function StocksPage() {
                                               market={pos.market}
                                               hasPosition={true}
                                               compact
+                                              sideBySide
+                                              onRequestKline={() => openKlinePanel(pos.symbol, pos.market, pos.name, true)}
                                             />
                                           )}
                                           {score != null && (
@@ -2452,19 +2466,19 @@ export default function StocksPage() {
                             >
                               {/* Row 1: Stock info + Current price */}
                               <div className="flex items-center justify-between gap-2 mb-2">
-                                <div className="flex items-center gap-1.5 min-w-0">
+                                <div className="flex items-center gap-2.5 min-w-0">
                                   <span className={`shrink-0 text-[9px] px-1 py-0.5 rounded ${badge.style}`}>{badge.label}</span>
                                   <button
                                     type="button"
                                     className="shrink-0 font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
                                     title={stockT('stocksPage.messages.tradeHistoryTitle')}
-                                    onClick={() => setHistoryStock({ symbol: pos.symbol, name: pos.name })}
+                                    onClick={() => { setHistoryStock({ symbol: pos.symbol, name: pos.name }); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
                                   >
                                     {pos.symbol}
                                   </button>
                                   <button
                                     className="text-[12px] text-muted-foreground hover:text-primary truncate"
-                                    onClick={() => openStockDetail(pos.symbol, pos.market, pos.name, true)}
+                                    onClick={() => { openStockDetail(pos.symbol, pos.market, pos.name, true); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
                                   >
                                     {pos.name}
                                     {pos.asset_type === 'etf' && <Badge variant="secondary" className="ml-1">{stockT('stocksPage.assetTypes.etf')}</Badge>}
@@ -2492,6 +2506,8 @@ export default function StocksPage() {
                                       kline={kline}
                                       market={pos.market}
                                       hasPosition={true}
+                                      sideBySide
+                                      onRequestKline={() => openKlinePanel(pos.symbol, pos.market, pos.name, true)}
                                     />
                                   </div>
                                 ) : null
@@ -2588,59 +2604,70 @@ export default function StocksPage() {
 
       {/* Watchlist */}
       {viewTab === 'watchlist' && (
-        <div data-tour="watchlist" className="card p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[13px] font-semibold text-foreground">{stockT('stocksPage.messages.watchlist')}</h3>
-            <div className="flex items-center gap-1">
-              {[
-                { value: '', label: stockT('stocksPage.markets.all'), count: stocks.length },
-                { value: 'CN', label: stockT('stocksPage.markets.cn'), count: stocks.filter(s => s.market === 'CN').length },
-                { value: 'HK', label: stockT('stocksPage.markets.hk'), count: stocks.filter(s => s.market === 'HK').length },
-                { value: 'US', label: stockT('stocksPage.markets.us'), count: stocks.filter(s => s.market === 'US').length },
-              ].map(opt => (
-                <button
-                  key={opt.value}
-                  onClick={() => setStockListFilter(opt.value)}
-                  className={`text-[11px] px-2 py-0.5 rounded transition-colors ${
-                    stockListFilter === opt.value
-                      ? 'bg-primary text-primary-foreground'
-                      : 'bg-accent/50 text-muted-foreground hover:bg-accent'
-                  }`}
-                >
-                  {opt.label} ({opt.count})
-                </button>
-              ))}
+        <div data-tour="watchlist" className="card overflow-hidden">
+          {/* 标题栏与持仓账户头同构：同一套 padding/min-h/gap，分隔线交给下面内容区的 border-t */}
+          <div className="flex flex-col gap-2 p-3 md:min-h-[68px] md:flex-row md:items-center md:justify-between md:p-4">
+            {/* 与账户头同一套 gap，并用等宽空位顶替账户头的折叠箭头，使图标和标题都落在同一列 */}
+            <div className="flex items-center gap-2 md:gap-3">
+              <span aria-hidden className="w-4 shrink-0" />
+              <Star className="w-4 h-4 shrink-0 text-primary" />
+              <h3 className="text-[14px] md:text-[15px] font-semibold text-foreground">{stockT('stocksPage.messages.watchlist')}</h3>
             </div>
-          </div>
-
-          <div className="flex items-center justify-between mb-3">
-            <div className="text-[11px] text-muted-foreground">{stockT('stocksPage.messages.filter')}</div>
             <div className="flex items-center gap-2">
-              <FilterSummary
-                shown={visibleWatchlist.length}
-                total={stocks.length}
-                activeCount={countActiveFilters(watchlistFilters)}
-                onClear={() => setWatchlistFilters({})}
-              />
+              {/* 仅预警是筛选项，和右侧市场筛选同属标题栏控件，放一起少占一行表格上方的空间 */}
               <button
                 onClick={() => setWatchlistOnlyAlerts(!watchlistOnlyAlerts)}
-                className={`text-[11px] px-2.5 py-1 rounded-md border transition-colors ${
+                className={`text-[11px] px-2 py-0.5 rounded border transition-colors ${
                   watchlistOnlyAlerts
                     ? 'bg-rose-500/10 border-rose-500/30 text-rose-600'
                     : 'bg-accent/30 border-border/50 text-muted-foreground hover:border-rose-500/30'
                 }`}
-              title={stockT('stocksPage.messages.onlyAlerts')}
+                title={stockT('stocksPage.messages.onlyAlerts')}
               >
                 {stockT('stocksPage.messages.onlyAlerts')}
               </button>
+              <div className="flex items-center gap-1">
+                {[
+                  { value: '', label: stockT('stocksPage.markets.all'), count: stocks.length },
+                  { value: 'CN', label: stockT('stocksPage.markets.cn'), count: stocks.filter(s => s.market === 'CN').length },
+                  { value: 'HK', label: stockT('stocksPage.markets.hk'), count: stocks.filter(s => s.market === 'HK').length },
+                  { value: 'US', label: stockT('stocksPage.markets.us'), count: stocks.filter(s => s.market === 'US').length },
+                ].map(opt => (
+                  <button
+                    key={opt.value}
+                    onClick={() => setStockListFilter(opt.value)}
+                    className={`text-[11px] px-2 py-0.5 rounded transition-colors ${
+                      stockListFilter === opt.value
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-accent/50 text-muted-foreground hover:bg-accent'
+                    }`}
+                  >
+                    {opt.label} ({opt.count})
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
+
+          {/* 内容区结构与持仓账户完全一致：border-t 分隔、FilterSummary 固定 px-4 pt-2、
+              表格通栏（左右留白交给单元格），这样两边的表头起始位置才对得上 */}
+          <div className="border-t border-border/30">
           {stocks.length === 0 ? (
             <div className="py-12 text-center">
               <div className="text-[13px] text-muted-foreground">{stockT('stocksPage.messages.noWatchlist')}</div>
               <div className="mt-2 text-[11px] text-muted-foreground/70">{stockT('stocksPage.messages.startAddWatchlist')}</div>
             </div>
           ) : (
+            <>
+            {/* 这一行必须常驻（无筛选时 FilterSummary 自身返回 null），靠 pt-2 撑出与持仓一致的 8px 间距 */}
+            <div className="flex items-center justify-end px-4 pt-2">
+              <FilterSummary
+                shown={visibleWatchlist.length}
+                total={stocks.length}
+                activeCount={countActiveFilters(watchlistFilters)}
+                onClear={() => setWatchlistFilters({})}
+              />
+            </div>
             <div className="overflow-x-auto scrollbar">
               <table className="w-full min-w-[960px]">
                 <thead>
@@ -2724,20 +2751,20 @@ export default function StocksPage() {
                             if (tour?.active && tour.step === 'stock') void tour.selectStock(stock.id)
                           }}
                         >
-                          <td className="whitespace-nowrap px-4 py-2.5">
+                          <td className="whitespace-nowrap pl-4 pr-12 py-2.5">
                             <span className={`mr-1.5 rounded px-1 py-0.5 text-[9px] ${marketBadge(stock.market).style}`}>{marketBadge(stock.market).label}</span>
                             <button
                               type="button"
                               className="font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
                               title={stockT('stocksPage.messages.tradeHistoryTitle')}
-                              onClick={(e) => { e.stopPropagation(); setHistoryStock({ symbol: stock.symbol, name: stock.name }) }}
+                              onClick={(e) => { e.stopPropagation(); setHistoryStock({ symbol: stock.symbol, name: stock.name }); openKlinePanel(stock.symbol, stock.market, stock.name, held) }}
                             >
                               {stock.symbol}
                             </button>
                             <button
                               type="button"
-                              className="ml-1.5 text-[12px] text-muted-foreground hover:text-primary"
-                              onClick={(e) => { e.stopPropagation(); openStockDetail(stock.symbol, stock.market, stock.name, false) }}
+                              className="ml-2.5 text-[12px] text-muted-foreground hover:text-primary"
+                              onClick={(e) => { e.stopPropagation(); openStockDetail(stock.symbol, stock.market, stock.name, false); openKlinePanel(stock.symbol, stock.market, stock.name, held) }}
                             >
                               {stock.name}
                               {stock.asset_type === 'etf' && <Badge variant="secondary" className="ml-1">{stockT('stocksPage.assetTypes.etf')}</Badge>}
@@ -2755,6 +2782,8 @@ export default function StocksPage() {
                                     market={stock.market}
                                     hasPosition={held}
                                     compact
+                                    sideBySide
+                                    onRequestKline={() => openKlinePanel(stock.symbol, stock.market, stock.name, held)}
                                   />
                                 )}
                                 {radarScore != null && (
@@ -2836,28 +2865,42 @@ export default function StocksPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
+          </div>
         </div>
       )}
 
       {/* Kline Dialog */}
       <KlineSummaryDialog
         open={klineDialogOpen}
-        onOpenChange={setKlineDialogOpen}
+        onOpenChange={o => { setKlineDialogOpen(o); if (!o) setSideLayout(false) }}
         symbol={klineDialogSymbol}
         market={klineDialogMarket}
         stockName={klineDialogName}
         hasPosition={klineDialogHasPosition}
         initialSummary={klineDialogInitialSummary as any}
+        sideBySide={sideLayout}
+      />
+
+      {/* 右侧 K 线面板：与左侧弹窗并排 */}
+      <StockKlinePanel
+        open={!!klinePanelTarget}
+        symbol={klinePanelTarget?.symbol || ''}
+        market={klinePanelTarget?.market || 'CN'}
+        stockName={klinePanelTarget?.name}
+        onClose={closeKlinePanel}
       />
 
       <StockInsightModal
         open={insightOpen}
-        onOpenChange={setInsightOpen}
+        onOpenChange={o => { setInsightOpen(o); if (!o) setSideLayout(false) }}
         symbol={insightSymbol}
         market={insightMarket}
         stockName={insightName}
         hasPosition={insightHasPosition}
+        sideBySide={sideLayout}
+        onRequestKline={() => openKlinePanel(insightSymbol, insightMarket, insightName, insightHasPosition)}
       />
 
       {/* TradingAgents 深度分析弹窗 */}
@@ -3154,10 +3197,11 @@ export default function StocksPage() {
 
       <StockTradeHistoryDialog
         open={!!historyStock}
-        onOpenChange={o => { if (!o) setHistoryStock(null) }}
+        onOpenChange={o => { if (!o) { setHistoryStock(null); setSideLayout(false) } }}
         symbol={historyStock?.symbol ?? null}
         name={historyStock?.name}
         onRebuilt={() => { void reloadAfterManualTrade() }}
+        sideBySide={sideLayout}
       />
 
       <ManualTradeDialog

@@ -5,6 +5,7 @@ import { KlineIndicators } from '@panwatch/biz-ui/components/kline-indicators'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
 import { AiSuggestionBadge } from '@panwatch/biz-ui/components/ai-suggestion-badge'
 import { TechnicalBadge, technicalToneFromSuggestionAction } from '@panwatch/biz-ui/components/technical-badge'
+import { isInsideKlinePanel, SIDE_DIALOG_CLASS, SIDE_DIALOG_OVERLAY_CLASS } from '@panwatch/biz-ui/components/stock-kline-panel'
 import { useTranslation } from 'react-i18next'
 import { suggestionPresentation, type SuggestionStateInput } from './suggestion-action'
 
@@ -86,6 +87,10 @@ interface SuggestionBadgeProps {
   hasPosition?: boolean     // 是否持仓（用于技术指标弹窗）
   showTechnicalCompanion?: boolean // 是否展示技术指标对照徽章
   compact?: boolean         // 紧凑模式：小徽章并隐藏来源/时间，用于表格列
+  /** 点击徽章时同步请求打开右侧 K 线面板（并排布局）。 */
+  onRequestKline?: (target: { symbol?: string; market?: string; name?: string }) => void
+  /** 详情弹窗与右侧 K 线面板并排：改为非模态并左上锚定。 */
+  sideBySide?: boolean
 }
 
 // 格式化建议时间（自动转换为本地时区，只显示时:分）
@@ -144,6 +149,8 @@ export function SuggestionBadge({
   hasPosition = false,
   showTechnicalCompanion = true,
   compact = false,
+  onRequestKline,
+  sideBySide = false,
 }: SuggestionBadgeProps) {
   const { t, i18n } = useTranslation('bizUi')
   const tr = (key: string, options?: Record<string, unknown>) =>
@@ -165,6 +172,8 @@ export function SuggestionBadge({
     : tr('technicalPending')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [klineDialogOpen, setKlineDialogOpen] = useState(false)
+  // 并排布局下，徽章点击除了开自己的弹窗，还要让页面把右侧 K 线面板打开
+  const requestKline = () => onRequestKline?.({ symbol: stockSymbol, market, name: stockName })
   const onDialogOpenChange = (open: boolean) => {
     setDialogOpen(open)
     if (!open) {
@@ -195,7 +204,7 @@ export function SuggestionBadge({
                   label={technicalLabel(tech)}
                   tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
                   size="lg"
-                  onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
+                  onClick={(e) => { e.stopPropagation(); requestKline(); setKlineDialogOpen(true) }}
                   title={tr('technicalTitle')}
                 />
               )}
@@ -208,6 +217,7 @@ export function SuggestionBadge({
                 size="lg"
                 onClick={(e) => {
                   e.stopPropagation()
+                  requestKline()
                   if (isTechnical) setKlineDialogOpen(true)
                   else setDialogOpen(true)
                 }}
@@ -241,11 +251,22 @@ export function SuggestionBadge({
           </div>
         </div>
 
-        <Dialog open={dialogOpen} onOpenChange={onDialogOpenChange}>
+        <Dialog open={dialogOpen} onOpenChange={onDialogOpenChange} modal={!sideBySide}>
           <DialogContent
-            className="max-w-md"
-            onPointerDownOutside={(e) => { e.preventDefault(); setDialogOpen(false) }}
-            onInteractOutside={(e) => { e.preventDefault(); setDialogOpen(false) }}
+            className={`max-w-md ${sideBySide ? SIDE_DIALOG_CLASS : ''}`}
+            overlayClassName={sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
+            onPointerDownOutside={(e) => {
+              // 必须无条件 preventDefault：Radix 判定“未阻止”就照常关闭，
+              // 只 return 不阻止会让弹窗在面板挂载抢焦点时被立刻关掉。
+              e.preventDefault()
+              if (isInsideKlinePanel(e.detail.originalEvent.target)) return
+              setDialogOpen(false)
+            }}
+            onInteractOutside={(e) => {
+              e.preventDefault()
+              if (isInsideKlinePanel(e.detail.originalEvent.target)) return
+              setDialogOpen(false)
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <DialogHeader>
@@ -334,6 +355,7 @@ export function SuggestionBadge({
           stockName={stockName}
           hasPosition={hasPosition}
           initialSummary={kline as any}
+          sideBySide={sideBySide}
         />
       </>
     )
@@ -351,6 +373,7 @@ export function SuggestionBadge({
             size="md"
             onClick={(e) => {
               e.stopPropagation()
+              requestKline()
               setKlineDialogOpen(true)
             }}
             title={tr('technicalTitle')}
@@ -365,6 +388,7 @@ export function SuggestionBadge({
           stockName={stockName}
           hasPosition={hasPosition}
           initialSummary={kline as any}
+          sideBySide={sideBySide}
         />
       </>
     )
@@ -389,7 +413,7 @@ export function SuggestionBadge({
                   label={technicalLabel(tech)}
                   tone={tech ? technicalToneFromSuggestionAction(tech.action, tech.action_label) : 'neutral'}
                   size="md"
-                  onClick={(e) => { e.stopPropagation(); setKlineDialogOpen(true) }}
+                  onClick={(e) => { e.stopPropagation(); requestKline(); setKlineDialogOpen(true) }}
                   title={tr('technicalTitle')}
                 />
               )
@@ -404,6 +428,7 @@ export function SuggestionBadge({
             size="md"
             onClick={(e) => {
               e.stopPropagation()
+              requestKline()
               if (isTechnical) setKlineDialogOpen(true)
               else setDialogOpen(true)
             }}
@@ -419,11 +444,22 @@ export function SuggestionBadge({
         )}
       </div>
 
-      <Dialog open={dialogOpen} onOpenChange={onDialogOpenChange}>
+      <Dialog open={dialogOpen} onOpenChange={onDialogOpenChange} modal={!sideBySide}>
         <DialogContent
-          className="max-w-md"
-          onPointerDownOutside={(e) => { e.preventDefault(); setDialogOpen(false) }}
-          onInteractOutside={(e) => { e.preventDefault(); setDialogOpen(false) }}
+          className={`max-w-md ${sideBySide ? SIDE_DIALOG_CLASS : ''}`}
+          overlayClassName={sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
+          onPointerDownOutside={(e) => {
+            // 必须无条件 preventDefault：Radix 判定“未阻止”就照常关闭，
+            // 只 return 不阻止会让弹窗在面板挂载抢焦点时被立刻关掉。
+            e.preventDefault()
+            if (isInsideKlinePanel(e.detail.originalEvent.target)) return
+            setDialogOpen(false)
+          }}
+          onInteractOutside={(e) => {
+            e.preventDefault()
+            if (isInsideKlinePanel(e.detail.originalEvent.target)) return
+            setDialogOpen(false)
+          }}
           onClick={(e) => e.stopPropagation()}
         >
           <DialogHeader>
@@ -513,6 +549,7 @@ export function SuggestionBadge({
         stockName={stockName}
         hasPosition={hasPosition}
         initialSummary={kline as any}
+        sideBySide={sideBySide}
       />
     </>
   )

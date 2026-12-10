@@ -298,11 +298,12 @@ type GroupStatus = { key: string; extra?: string | null; sign?: number }
 
 const BULLISH_GROUP_STATUSES = new Set([
   'goldenCross', 'difAboveDea', 'oversold', 'strong', 'kdjGolden',
-  'histUp', 'histReversalDown', 'bollUpTrend', 'breakout',
+  'histUp', 'histReversalDown', 'bollUpTrend', 'breakdown',
 ])
+// 突破上轨按均值回归视为过热（评分 -1），徽标颜色必须与评分方向一致
 const BEARISH_GROUP_STATUSES = new Set([
   'deathCross', 'difBelowDea', 'overbought', 'weak', 'kdjDeath',
-  'histDown', 'histReversalUp', 'bollDownTrend', 'breakdown',
+  'histDown', 'histReversalUp', 'bollDownTrend', 'breakout',
 ])
 
 function groupStatusSign(status: GroupStatus | null): number {
@@ -370,11 +371,37 @@ function IndicatorGroup({
   )
 }
 
+type KlineInterval = '1d' | '1w' | '1m'
+type KlineIndicators = { rsi: boolean; kdj: boolean; boll: boolean }
+
+/**
+ * 一次加载完成后的数据新鲜度信息。
+ * `lastDate` 取最后一条 K 线的日期（周/月线是聚合后的周期末日期），空数据为 null；
+ * `fetchedAt` 是本次拉取的本地时刻（毫秒），用于在面板上显示“刷新于 HH:mm:ss”。
+ */
+export type KlineLoadInfo = { lastDate: string | null; fetchedAt: number }
+
 export default function InteractiveKline(props: {
   symbol: string
   market: string
-  initialInterval?: '1d' | '1w' | '1m'
+  initialInterval?: KlineInterval
   initialDays?: '60' | '120' | '250'
+  /** 隐藏自带工具栏（标题/周期/指标/刷新），由外层标题栏承载这些控件 */
+  hideToolbar?: boolean
+  /** 受控周期；不传则内部自管 */
+  interval?: KlineInterval
+  onIntervalChange?: (next: KlineInterval) => void
+  /** 受控指标开关；不传则内部自管 */
+  indicators?: KlineIndicators
+  onIndicatorsChange?: (next: KlineIndicators) => void
+  /** 自增即触发重新加载（外层“刷新”按钮用） */
+  refreshToken?: number
+  /** 自增即把缩放/平移复位到默认区间（外层“重置”按钮用） */
+  resetToken?: number
+  /** 加载开始/结束时通知外层，供标题栏显示“刷新中…”或禁用刷新按钮 */
+  onLoadingChange?: (loading: boolean) => void
+  /** 每次加载结束（成功或失败）通知外层数据新鲜度 */
+  onLoaded?: (info: KlineLoadInfo) => void
 }) {
   const { t, i18n } = useTranslation('bizUi')
   const { palette } = useMarketColors()
@@ -383,13 +410,24 @@ export default function InteractiveKline(props: {
   const english = (i18n.resolvedLanguage || i18n.language).toLowerCase().startsWith('en')
   const [lwReady, setLwReady] = useState(!!getLW())
   const [libError, setLibError] = useState(false)
-  const [interval, setIntervalValue] = useState<'1d' | '1w' | '1m'>(props.initialInterval || '1d')
+  const [intervalState, setIntervalValue] = useState<KlineInterval>(props.interval || props.initialInterval || '1d')
+  const interval = props.interval ?? intervalState
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>('')
   const [data, setData] = useState<KlineItem[]>([])
-  const [showRsi, setShowRsi] = useState(true)
-  const [showKdj, setShowKdj] = useState(true)
-  const [showBoll, setShowBoll] = useState(true)
+  const [rsiLocal, setRsiLocal] = useState(true)
+  const [kdjLocal, setKdjLocal] = useState(true)
+  const [bollLocal, setBollLocal] = useState(true)
+  const showRsi = props.indicators ? props.indicators.rsi : rsiLocal
+  const showKdj = props.indicators ? props.indicators.kdj : kdjLocal
+  const showBoll = props.indicators ? props.indicators.boll : bollLocal
+  const toggleIndicator = (key: keyof KlineIndicators) => {
+    const next = { rsi: showRsi, kdj: showKdj, boll: showBoll, [key]: !{ rsi: showRsi, kdj: showKdj, boll: showBoll }[key] }
+    if (key === 'rsi') setRsiLocal(next.rsi)
+    if (key === 'kdj') setKdjLocal(next.kdj)
+    if (key === 'boll') setBollLocal(next.boll)
+    props.onIndicatorsChange?.(next)
+  }
   const [hoverTip, setHoverTip] = useState<HoverTip>({ visible: false, x: 0, y: 0, row: null })
 
   const fixedDays = useMemo(() => {
@@ -402,6 +440,7 @@ export default function InteractiveKline(props: {
     return 120
   }, [props.initialDays, interval])
 
+  const resetViewRef = useRef<(() => void) | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const macdRef = useRef<HTMLDivElement | null>(null)
   const rsiRef = useRef<HTMLDivElement | null>(null)
@@ -411,6 +450,7 @@ export default function InteractiveKline(props: {
   const load = async () => {
     if (!props.symbol) return
     setLoading(true)
+    props.onLoadingChange?.(true)
     setError('')
     setHoverTip(prev => (prev.visible ? { visible: false, x: 0, y: 0, row: null } : prev))
     try {
@@ -431,11 +471,15 @@ export default function InteractiveKline(props: {
       }
       if (!best.length && lastError) throw lastError
       setData(best)
+      // 成功分支也要通知：末根 K 线日期就是“数据截至”，比 HTTP 响应时间更能反映数据是否含当日
+      props.onLoaded?.({ lastDate: best.length ? best[best.length - 1].date : null, fetchedAt: Date.now() })
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('loadFailed'))
       setData([])
+      props.onLoaded?.({ lastDate: null, fetchedAt: Date.now() })
     } finally {
       setLoading(false)
+      props.onLoadingChange?.(false)
     }
   }
 
@@ -447,6 +491,19 @@ export default function InteractiveKline(props: {
   useEffect(() => {
     if (props.initialInterval) setIntervalValue(props.initialInterval)
   }, [props.initialInterval, props.symbol, props.market])
+
+  // 外层“刷新”按钮：只递增 token，避免把 load 提升成 prop 造成闭包漂移
+  useEffect(() => {
+    if (props.refreshToken === undefined) return
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void load()
+  }, [props.refreshToken])
+
+  // 外层“重置”按钮：把缩放和平移恢复到默认区间
+  useEffect(() => {
+    if (props.resetToken === undefined) return
+    resetViewRef.current?.()
+  }, [props.resetToken])
 
   useEffect(() => {
     if (lwReady) return
@@ -906,7 +963,18 @@ export default function InteractiveKline(props: {
     const from = Math.max(0, total - defaultBars)
     const to = Math.max(total - 1, 0)
     chart.timeScale().setVisibleLogicalRange({ from, to })
+
+    // 图表实例只活在这个 effect 里，复位动作以闭包形式登记出去，
+    // 外部“重置”按钮改 token 即可回到默认区间，不必重建图表。
+    resetViewRef.current = () => {
+      chart.timeScale().setVisibleLogicalRange({ from, to })
+      macdChart?.timeScale().setVisibleLogicalRange({ from, to })
+      rsiChart?.timeScale().setVisibleLogicalRange({ from, to })
+      kdjChart?.timeScale().setVisibleLogicalRange({ from, to })
+      bollChart?.timeScale().setVisibleLogicalRange({ from, to })
+    }
     return () => {
+      resetViewRef.current = null
       ro.disconnect()
       try {
         chart.remove()
@@ -937,17 +1005,18 @@ export default function InteractiveKline(props: {
   }, [series, lwReady, showRsi, showKdj, showBoll, indexByDate, interval, palette])
 
   return (
-    <div className="card p-4 md:p-5">
+    <div className={props.hideToolbar ? '' : 'card p-4 md:p-5'}>
+      {!props.hideToolbar && (
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-3">
         <div className="text-[13px] font-semibold text-foreground">{tr('title')}</div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant={showRsi ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowRsi(v => !v)}>
+          <Button variant={showRsi ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => toggleIndicator('rsi')}>
             {tr('rsi')}
           </Button>
-          <Button variant={showKdj ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowKdj(v => !v)}>
+          <Button variant={showKdj ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => toggleIndicator('kdj')}>
             {tr('kdj')}
           </Button>
-          <Button variant={showBoll ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => setShowBoll(v => !v)}>
+          <Button variant={showBoll ? 'default' : 'secondary'} size="sm" className="h-8 px-2.5" onClick={() => toggleIndicator('boll')}>
             {tr('boll')}
           </Button>
           <div className="inline-flex rounded-lg border border-border/60 bg-accent/20 p-0.5">
@@ -964,7 +1033,10 @@ export default function InteractiveKline(props: {
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:text-foreground hover:bg-accent/60'
                 }`}
-                onClick={() => setIntervalValue(item.value)}
+                onClick={() => {
+                  setIntervalValue(item.value)
+                  props.onIntervalChange?.(item.value)
+                }}
               >
                 {item.label}
               </button>
@@ -976,6 +1048,7 @@ export default function InteractiveKline(props: {
           </Button>
         </div>
       </div>
+      )}
 
       {error ? (
         <div className="text-[12px] text-rose-600 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2 mb-3">

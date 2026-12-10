@@ -7,6 +7,7 @@ import { Button } from '@panwatch/base-ui/components/ui/button'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
 import { TechnicalBadge, technicalToneFromSuggestionAction } from '@panwatch/biz-ui/components/technical-badge'
 import { KlineIndicators, localizeTechnicalStatus } from '@panwatch/biz-ui/components/kline-indicators'
+import { SIDE_DIALOG_CLASS, SIDE_DIALOG_OVERLAY_CLASS, guardOutsideClick } from '@panwatch/biz-ui/components/stock-kline-panel'
 
 export interface KlineSummaryData {
   timeframe?: string
@@ -75,6 +76,8 @@ interface KlineSummaryDialogProps {
   stockName?: string
   hasPosition?: boolean
   initialSummary?: KlineSummaryData | null
+  /** 与右侧 K 线面板并排：改为非模态并左上锚定。 */
+  sideBySide?: boolean
 }
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -114,8 +117,9 @@ function buildLocalizedSuggestion(s: KlineSummaryData, holding: boolean | undefi
     if (s.kdj_spread_trend === '开口扩大') add(bullish ? 'kdjSpreadExpandBull' : 'kdjSpreadExpandBear', bullish ? 1 : -1)
     else add(bullish ? 'kdjSpreadContractBull' : 'kdjSpreadContractBear', bullish ? -1 : 1)
   }
-  if (s.boll_status?.includes('突破上轨')) add('bollUpper', 1)
-  else if (s.boll_status?.includes('跌破下轨')) add('bollLower', -1)
+  // 与 kline-scorer 保持同一口径：BOLL 走均值回归，2σ 外视为超买/超卖
+  if (s.boll_status?.includes('突破上轨')) add('bollUpper', -1)
+  else if (s.boll_status?.includes('跌破下轨')) add('bollLower', 1)
   else if (s.boll_trend === '上行趋势') add('bollUpTrend', 1)
   else if (s.boll_trend === '下行趋势') add('bollDownTrend', -1)
   if (s.volume_trend?.includes('放量')) add('volumeUp', 1)
@@ -139,6 +143,7 @@ export function KlineSummaryDialog({
   stockName,
   hasPosition,
   initialSummary = null,
+  sideBySide = false,
 }: KlineSummaryDialogProps) {
   const { t, i18n } = useTranslation('bizUi')
   const tr: Translate = (key, options) =>
@@ -202,8 +207,14 @@ export function KlineSummaryDialog({
   }, [effectiveSummary, suggestion, symbol, market, stockName, onOpenChange, english, i18n.resolvedLanguage, i18n.language])
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" onClick={(event) => event.stopPropagation()}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={!sideBySide}>
+      <DialogContent
+        className={`max-w-md ${sideBySide ? SIDE_DIALOG_CLASS : ''}`}
+        overlayClassName={sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
+        onPointerDownOutside={sideBySide ? guardOutsideClick : undefined}
+        onInteractOutside={sideBySide ? guardOutsideClick : undefined}
+        onClick={(event) => event.stopPropagation()}
+      >
         <DialogHeader>
           <DialogTitle>{tr('title')}</DialogTitle>
           <DialogDescription>

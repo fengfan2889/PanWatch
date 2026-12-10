@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import { SuggestionBadge, type KlineSummary, type SuggestionInfo } from '@panwatch/biz-ui/components/suggestion-badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
-import InteractiveKline from '@panwatch/biz-ui/components/InteractiveKline'
+import { SIDE_DIALOG_CLASS, SIDE_DIALOG_MAX_WIDTH_XL_CLASS, SIDE_DIALOG_OVERLAY_CLASS, guardOutsideClick } from '@panwatch/biz-ui/components/stock-kline-panel'
 import { KlineIndicators, localizeTechnicalStatus } from '@panwatch/biz-ui/components/kline-indicators'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
 import StockPriceAlertPanel from '@panwatch/biz-ui/components/stock-price-alert-panel'
@@ -115,7 +115,7 @@ interface PortfolioSummaryResponse {
   }>
 }
 
-type InsightTab = 'overview' | 'kline' | 'suggestions' | 'news' | 'announcements' | 'reports' | 'deep'
+type InsightTab = 'overview' | 'suggestions' | 'news' | 'announcements' | 'reports' | 'deep'
 
 interface StockAgentInfo {
   agent_name: string
@@ -339,6 +339,10 @@ export default function StockInsightModal(props: {
   market: string
   stockName?: string
   hasPosition?: boolean
+  /** 与右侧 K 线面板并排：弹窗改为非模态、左上锚定，让出右侧空间。 */
+  sideBySide?: boolean
+  /** 请求打开右侧 K 线面板（原「K线」tab 的替代入口）。 */
+  onRequestKline?: () => void
 }) {
   const { toast } = useToast()
   const { palette } = useMarketColors()
@@ -387,7 +391,6 @@ export default function StockInsightModal(props: {
   const [deepShowDebate, setDeepShowDebate] = useState(false)
   const [deepHistory, setDeepHistory] = useState<HistoryComparisonResponse | null>(null)
   const [deepHistoryLoading, setDeepHistoryLoading] = useState(false)
-  const [klineInterval] = useState<'1d' | '1w' | '1m'>('1d')
   const [alerting, setAlerting] = useState(false)
   const [watchingStock, setWatchingStock] = useState<StockItem | null>(null)
   const [watchToggleLoading, setWatchToggleLoading] = useState(false)
@@ -662,7 +665,7 @@ export default function StockInsightModal(props: {
   const refreshForAuto = useCallback(async () => {
     if (!symbol) return
     const tasks: Promise<any>[] = [loadQuote(), loadHoldingAgg()]
-    if (tab === 'overview' || tab === 'kline') {
+    if (tab === 'overview') {
       tasks.push(loadKline(), loadMiniKline({ silent: true }))
     }
     if (tab === 'overview' || tab === 'suggestions') {
@@ -1261,8 +1264,13 @@ export default function StockInsightModal(props: {
 
   return (
     <>
-      <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-        <DialogContent className="w-[92vw] max-w-6xl p-5 md:p-6 overflow-x-hidden">
+      <Dialog open={props.open} onOpenChange={props.onOpenChange} modal={!props.sideBySide}>
+        <DialogContent
+          className={`w-[92vw] max-w-6xl p-5 md:p-6 overflow-x-hidden ${props.sideBySide ? `${SIDE_DIALOG_CLASS} ${SIDE_DIALOG_MAX_WIDTH_XL_CLASS}` : ''}`}
+          overlayClassName={props.sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
+          onPointerDownOutside={props.sideBySide ? guardOutsideClick : undefined}
+          onInteractOutside={props.sideBySide ? guardOutsideClick : undefined}
+        >
           <DialogHeader className="mb-3">
             <div className="flex items-start justify-between gap-3 pr-10 md:pr-8">
               <div className="shrink-0">
@@ -1367,7 +1375,6 @@ export default function StockInsightModal(props: {
                 { id: 'suggestions', label: tr('tabs.suggestions', { count: suggestions.length }) },
                 { id: 'reports', label: tr('tabs.reports', { count: reports.length }) },
                 { id: 'deep', label: deepResult ? tr('tabs.deepCount') : tr('tabs.deep') },
-                { id: 'kline', label: tr('tabs.kline') },
                 { id: 'announcements', label: tr('tabs.announcements', { count: announcements.length }) },
                 { id: 'news', label: tr('tabs.news', { count: news.length }) },
               ].map(item => (
@@ -1482,8 +1489,8 @@ export default function StockInsightModal(props: {
                     ) : miniKlines.length > 0 && miniKlineExtrema ? (
                       <svg
                         viewBox="0 0 320 120"
-                        className="w-full h-32 cursor-pointer"
-                        onClick={() => setTab('kline')}
+                        className={`w-full h-32 ${props.onRequestKline ? 'cursor-pointer' : ''}`}
+                        onClick={() => props.onRequestKline?.()}
                         onMouseLeave={() => setMiniHoverIdx(null)}
                         onMouseMove={(e) => {
                           const rect = e.currentTarget.getBoundingClientRect()
@@ -1633,16 +1640,6 @@ export default function StockInsightModal(props: {
                     )}
                   </div>
                 </div>
-              </div>
-            )}
-
-            {tab === 'kline' && (
-              <div className="card p-4">
-                <InteractiveKline
-                  symbol={symbol}
-                  market={market}
-                  initialInterval={klineInterval}
-                />
               </div>
             )}
 
