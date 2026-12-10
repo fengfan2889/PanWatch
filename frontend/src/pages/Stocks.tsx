@@ -488,14 +488,6 @@ export default function StocksPage() {
     }
   }, [persistPositionOrder, portfolioRaw, toast])
 
-  const isSuppressCardClick = () => {
-    try {
-      const until = (window as any).__panwatch_suppress_card_click_until
-      return typeof until === 'number' && Date.now() < until
-    } catch {
-      return false
-    }
-  }
   const searchTimer = useRef<ReturnType<typeof setTimeout>>()
   const dropdownRef = useRef<HTMLDivElement>(null)
 
@@ -2726,11 +2718,10 @@ export default function StocksPage() {
                             setDraggingWatchStockId(null)
                             watchDragSnapshotRef.current = null
                           }}
-                          className={`group cursor-pointer border-t border-border/20 transition-colors hover:bg-accent/30 ${draggingWatchStockId === stock.id ? 'opacity-60' : ''}`}
+                          className={`group border-t border-border/20 ${draggingWatchStockId === stock.id ? 'opacity-60' : ''}`}
                           onClick={() => {
-                            if (isSuppressCardClick()) return
-                            if (tour?.active && tour.step === 'stock') { void tour.selectStock(stock.id); return }
-                            setAgentDialogStock(stock)
+                            // 整行点击不再弹配置监控，只在引导流程里用于选中股票
+                            if (tour?.active && tour.step === 'stock') void tour.selectStock(stock.id)
                           }}
                         >
                           <td className="whitespace-nowrap px-4 py-2.5">
