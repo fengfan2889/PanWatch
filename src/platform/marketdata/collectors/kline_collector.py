@@ -136,7 +136,7 @@ class TechnicalIndicators:
     kdj_k: float | None = None
     kdj_d: float | None = None
     kdj_j: float | None = None
-    kdj_cross: str | None = None  # 仅在真实穿越后两日内为金叉/死叉
+    kdj_cross: str | None = None  # 仅在交叉当日与次日为金叉/死叉
     kdj_cross_days: int | None = None  # 距离最近一次 K/D 穿越的交易日数
     kdj_alignment: str | None = None  # K在D上方/下方，交叉窗口外的状态描述
     kdj_spread: float | None = None  # K-D 差值，正负表示当前多头/空头排列
@@ -495,6 +495,22 @@ def _detect_cross_within_window(
     return None, None
 
 
+def _kdj_cross(k_values: list[float], d_values: list[float]) -> tuple[str | None, int | None]:
+    """KDJ 金叉/死叉:只在交叉当日(k)与次日(k+1)有效。
+
+    K/D 是平滑序列,交叉后第三根起两线已经明显分离,继续计分等于把旧事件
+    当成新信号反复加分。MACD 仍沿用 2 日窗口(_detect_cross_within_window 默认值)。
+
+    Args:
+        k_values: K 值序列,按时间从旧到新排列。
+        d_values: D 值序列,与 k_values 等长。
+    Returns:
+        (交叉类型, 距今交易日数)。交叉当日为 1、次日为 2;第三根起类型为
+        None,天数仍保留供调用方展示。
+    """
+    return _detect_cross_within_window(k_values, d_values, window=1)
+
+
 def _hist_trend(hist: list[float], lookback: int = 3) -> str | None:
     """按最近三根 MACD柱体判定严格趋势方向。
 
@@ -671,8 +687,8 @@ class KlineCollector:
             kdj_j = j_list[-1]
             kdj_spread = kdj_k - kdj_d
             kdj_spread_trend = _kdj_spread_trend(k_list, d_list)
-            # 与 MACD 统一口径：金叉/死叉是事件，不是 K>D 的长期状态
-            kdj_cross, kdj_cross_days = _detect_cross_within_window(k_list, d_list)
+            # 与 MACD 同为事件口径，但 KDJ 只在交叉当日与次日计分
+            kdj_cross, kdj_cross_days = _kdj_cross(k_list, d_list)
             kdj_alignment = "K在D上方" if kdj_k > kdj_d else "K在D下方"
 
         # 布林带

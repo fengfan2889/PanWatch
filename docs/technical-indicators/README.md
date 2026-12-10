@@ -160,7 +160,7 @@ spread = K - D
 字段：
 
 - `kdj_k`、`kdj_d`、`kdj_j`：当前三值。
-- `kdj_cross`、`kdj_cross_days`：真实 K/D 穿越事件及距今交易日数，窗口为 2 日。
+- `kdj_cross`、`kdj_cross_days`：真实 K/D 穿越事件及距今交易日数，窗口为 1 日，即只在交叉当日（`kdj_cross_days = 1`）与次日（`= 2`）给出金叉/死叉，第三根起为 `None`（天数仍保留）。
 - `kdj_alignment`：窗口外用 `K在D上方` / `K在D下方`。
 - `kdj_spread`：K-D 差值，正负表示多头/空头排列。
 - `kdj_spread_trend`：`开口扩大` / `开口收缩`。
@@ -176,7 +176,7 @@ spread = K - D
 
 评分优先级：
 
-1. 真实金叉/死叉（窗口内）±1。
+1. 真实金叉/死叉（仅交叉当日与次日）±1。
 2. 否则按开口变化 ±1。
 3. 历史遗留的 `kdj_status` 含“金叉/死叉”但无 `kdj_cross` 时不计分。
 

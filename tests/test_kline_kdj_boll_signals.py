@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import pytest
 
+from src.platform.marketdata.collectors import kline_collector as kline_collector_module
 from src.platform.marketdata.collectors.kline_collector import (
     KlineCollector,
     KlineData,
     TechnicalIndicators,
     _boll_trend,
     _detect_cross_within_window,
+    _kdj_cross,
     _kdj_spread_trend,
 )
 from src.platform.marketdata.models import MarketCode
@@ -65,13 +67,45 @@ def test_summary_exposes_kdj_spread_and_boll_trend(
     assert summary["boll_trend"] == "上行趋势"
 
 
-def test_kdj_cross_is_an_event_within_two_days() -> None:
-    """K/D 金叉只在真实穿越后两日内有效，之后不能继续算新信号。"""
+def test_cross_window_helper_keeps_two_day_window_by_default() -> None:
+    """通用交叉窗口默认 2 日（MACD 沿用）；KDJ 另用 _kdj_cross 收窄到 1 日。"""
     k = [0.0, 0.0, 2.0, 2.0, 2.0, 2.0]
     d = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     assert _detect_cross_within_window(k[:4], d[:4]) == ("金叉", 2)
     assert _detect_cross_within_window(k[:5], d[:5]) == ("金叉", 3)
     assert _detect_cross_within_window(k, d) == (None, 4)
+
+
+def test_kdj_cross_counts_only_cross_bar_and_next_day() -> None:
+    """KDJ 只在交叉当日(k)与次日(k+1)计分，k+2 起不再算新信号。"""
+    k = [0.0, 0.0, 2.0, 2.0, 2.0]
+    d = [1.0, 1.0, 1.0, 1.0, 1.0]
+    assert _kdj_cross(k[:3], d[:3]) == ("金叉", 1)
+    assert _kdj_cross(k[:4], d[:4]) == ("金叉", 2)
+    assert _kdj_cross(k[:5], d[:5]) == (None, 3)
+    # 死叉同一口径
+    assert _kdj_cross([2.0, 2.0, 0.0], [1.0, 1.0, 1.0]) == ("死叉", 1)
+    assert _kdj_cross([2.0, 2.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]) == ("死叉", 2)
+    assert _kdj_cross([2.0, 2.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0, 1.0]) == (None, 3)
+
+
+def test_indicators_drop_kdj_cross_on_third_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """交叉后第三根 K 线，指标层的 kdj_cross 必须归零，只剩天数。"""
+    bars = [
+        KlineData(date=f"2026-12-{i:02d}", open=10, close=10, high=11, low=9, volume=100)
+        for i in range(1, 6)
+    ]
+    # 固定 K/D 序列：金叉发生在倒数第三根，距今 3 个交易日
+    series = ([0.0, 0.0, 2.0, 2.0, 2.0], [1.0, 1.0, 1.0, 1.0, 1.0], [2.0] * 5)
+    monkeypatch.setattr(kline_collector_module, "_calculate_kdj", lambda *args, **kwargs: series)
+
+    indicators = KlineCollector(MarketCode.CN).get_technical_indicators(klines=bars)
+
+    assert indicators.kdj_cross is None
+    assert indicators.kdj_cross_days == 3
+    assert indicators.kdj_alignment == "K在D上方"
 
 
 def test_summary_uses_alignment_when_kdj_cross_is_outside_window(
