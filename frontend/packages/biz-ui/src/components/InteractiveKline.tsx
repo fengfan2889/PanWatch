@@ -116,7 +116,9 @@ function computeMacd(closes: number[]) {
   const signal = ema(macdVals, 9)
   const hist: Array<number | null> = macd.map((v, i) => {
     if (v == null || signal[i] == null) return null
-    return v - (signal[i] as number)
+    // 与后端 kline_collector._calculate_macd 保持同一口径（HIST = (DIF-DEA)*2）。
+    // 前后端不一致会让图上柱体高度只有摘要数字的一半，也让柱体在共用价格轴上偏矮。
+    return (v - (signal[i] as number)) * 2
   })
   return { macd, signal, hist }
 }
@@ -654,12 +656,14 @@ export default function InteractiveKline(props: {
     if (macdEl) {
       macdChart = LW.createChart(macdEl, {
         width: macdEl.clientWidth,
-        height: 150,
+        height: 180,
         layout: {
           background: { color: `hsl(${bg})` },
           textColor: `hsl(${fg} / 0.75)`,
         },
-        rightPriceScale: { borderVisible: false },
+        // 与 RSI/KDJ 统一留白比例；此前 MACD 未设 scaleMargins，柱体直接顶到上下边框，
+        // 视觉上比同高度的其它副图更挤。
+        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.15, bottom: 0.1 } },
         timeScale: { borderVisible: false, visible: false },
         grid: {
           vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
@@ -692,7 +696,7 @@ export default function InteractiveKline(props: {
           return {
             time: parseBusinessDay(k.date) as BusinessDay,
             value: v,
-            color: marketColorWithAlpha(v > 0 ? palette.up.bright : v < 0 ? palette.down.bright : palette.flat, 0.35),
+            color: marketColorWithAlpha(v > 0 ? palette.up.bright : v < 0 ? palette.down.bright : palette.flat, 0.6),
           }
         })
         .filter(Boolean)
@@ -1051,7 +1055,7 @@ export default function InteractiveKline(props: {
             {tr('help')}
           </div>
           {showSkeleton ? (
-            <div className="w-full h-[150px] rounded-xl overflow-hidden border border-border/50 animate-pulse">
+            <div className="w-full h-[180px] rounded-xl overflow-hidden border border-border/50 animate-pulse">
               <div className="h-full w-full bg-accent/20" />
             </div>
           ) : (
@@ -1066,7 +1070,7 @@ export default function InteractiveKline(props: {
                   { label: tr('lines.macdHist'), hint: tr('lines.macdHistHint'), color: marketColorWithAlpha(palette.up.bright, 0.9) },
                 ]}
               >
-                <div ref={macdRef} className="w-full h-[150px] rounded-xl overflow-hidden border border-border/50" />
+                <div ref={macdRef} className="w-full h-[180px] rounded-xl overflow-hidden border border-border/50" />
               </IndicatorGroup>
               {showRsi && (
                 <IndicatorGroup
