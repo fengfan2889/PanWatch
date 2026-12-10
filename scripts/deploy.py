@@ -264,7 +264,16 @@ def do_deploy(cfg: dict[str, Any], args: argparse.Namespace) -> None:
             # 实际上线只需要类型检查 + vite 构建，产物完全一致。
             run(cli, f"cd {d}/frontend && pnpm install --frozen-lockfile")
             run(cli, f"cd {d}/frontend && pnpm exec tsc -b && pnpm exec vite build")
-            run(cli, f"mkdir -p {d}/static && cp -a {d}/frontend/dist/. {d}/static/")
+            # 必须用 rsync --delete 让 static 成为 dist 的精确镜像：cp -a 只增不删，
+            # 带 hash 的旧 chunk 会永久堆积（实测已累积 4155 个文件 / 97MB）。
+            # rsync 会先传新文件、最后才删多余项，不会出现 index.html 指向缺失资源的空窗。
+            # 没有 rsync 时退回整体替换，语义等价。
+            run(
+                cli,
+                "if command -v rsync >/dev/null 2>&1; then "
+                f"rsync -a --delete {d}/frontend/dist/ {d}/static/; "
+                f"else rm -rf {d}/static && cp -a {d}/frontend/dist {d}/static; fi",
+            )
 
         print("\n=== 防火墙 ===")
         port = cfg["port"]
