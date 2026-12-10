@@ -25,6 +25,22 @@ export const loadSort = <K extends string>(
   }
 }
 
+/**
+ * 列头点击的三态循环：默认方向 → 反向 → 取消排序。
+ *
+ * 反向必须以「该列的默认方向」为基准判断，不能写死判断 asc：
+ * 数值列默认 desc，写死判断 asc 会让 desc 永远直接跳到取消，升序分支不可达。
+ */
+export const nextSort = <K extends string>(
+  prev: SortState<K>,
+  key: K,
+  defaultDir: SortDir,
+): SortState<K> => {
+  if (!prev || prev.key !== key) return { key, dir: defaultDir }
+  if (prev.dir === defaultDir) return { key, dir: defaultDir === 'asc' ? 'desc' : 'asc' }
+  return null
+}
+
 export const saveSort = <K extends string>(storageKey: string, sort: SortState<K>): void => {
   if (typeof window === 'undefined') return
   try {

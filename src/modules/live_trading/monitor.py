@@ -19,30 +19,33 @@ def _utc_now() -> datetime:
 
 
 def _fetch_quotes_for_positions(positions: list[LiveTradingPosition]) -> dict[tuple[str, str], float]:
-    """批量拉取持仓现价。key 是 (symbol, market)，value 是 price。"""
+    """批量拉取持仓现价。key 是 (symbol, market)，value 是 price。
+
+    走 `md_quote_rows`（marketdata 包的接线层），不要自己 import 行情引擎：
+    引擎只存在于 packages/marketdata 内部，host 侧只有这一个稳定入口。
+    """
     result: dict[tuple[str, str], float] = {}
     if not positions:
         return result
     try:
-        from src.platform.marketdata.quote_engine import get_quote_engine
-        symbols_by_market: dict[str, list[str]] = {}
-        symbol_to_pos: dict[tuple[str, str], LiveTradingPosition] = {}
-        for p in positions:
-            symbols_by_market.setdefault(p.stock_market, []).append(p.stock_symbol)
-            symbol_to_pos[(p.stock_symbol, p.stock_market)] = p
+        from src.platform.marketdata.marketdata_client import md_quote_rows
+    except Exception as e:  # 行情接线层不可用时不能拖垮整个扫描
+        logger.warning("[实操盘] 行情模块不可用，跳过监控: %s", e)
+        return result
 
-        engine = get_quote_engine()
-        for market, symbols in symbols_by_market.items():
-            try:
-                quotes = engine.get_quotes_batch(symbols, market=market)
-                for sym, q in quotes.items():
-                    price = getattr(q, "last_price", None) or getattr(q, "price", None)
-                    if price and price > 0:
-                        result[(sym, market)] = float(price)
-            except Exception as e:
-                logger.warning("[实操盘] 拉取 %s 行情失败: %s", market, e)
-    except Exception as e:
-        logger.warning("[实操盘] 行情引擎不可用，跳过监控: %s", e)
+    symbols_by_market: dict[str, list[str]] = {}
+    for p in positions:
+        symbols_by_market.setdefault(p.stock_market, []).append(p.stock_symbol)
+
+    for market, symbols in symbols_by_market.items():
+        try:
+            for row in md_quote_rows(list(dict.fromkeys(symbols)), market):
+                price = row.get("current_price")
+                symbol = row.get("symbol")
+                if symbol and price and price > 0:
+                    result[(symbol, market)] = float(price)
+        except Exception as e:
+            logger.warning("[实操盘] 拉取 %s 行情失败: %s", market, e)
     return result
 
 

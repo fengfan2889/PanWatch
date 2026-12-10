@@ -45,7 +45,10 @@ import { PositionDialog } from '@/components/portfolio/PositionDialog'
 import { StockTradeHistoryDialog } from '@/components/portfolio/StockTradeHistoryDialog'
 import { ManualTradeDialog } from '@/components/portfolio/ManualTradeDialog'
 import { useQuoteRefresh } from '@/hooks/useQuoteRefresh'
-import { loadSort, saveSort } from '@/lib/persisted-sort'
+import { loadSort, nextSort, saveSort } from '@/lib/persisted-sort'
+import { computeColumnStatsMap, countActiveFilters, filterRows, mergeColumnFilter, type ArchiveFilters, type ColumnFilter } from '@/lib/live-trading-filters'
+import { ColumnFilterButton, type ColumnFilterKind } from '@/components/portfolio/ColumnFilterButton'
+import { FilterSummary } from '@/components/portfolio/FilterSummary'
 
 const emptyStockForm: StockForm = { symbol: '', name: '', market: 'CN', asset_type: 'stock' }
 const emptyAccountForm: AccountForm = { name: '', available_funds: '0' }
@@ -81,6 +84,25 @@ type WatchlistSortKey =
   | 'style'
 
 type WatchlistSort = { key: WatchlistSortKey; dir: 'asc' | 'desc' } | null
+
+/** 列头过滤：数值列的统计范围与小数位 */
+const POSITION_NUMERIC_KEYS: readonly PositionSortKey[] = [
+  'radar', 'current_price', 'change_pct', 'cost_price', 'quantity', 'market_value', 'pnl', 'daily_pnl',
+]
+const POSITION_DECIMALS: Partial<Record<PositionSortKey, number>> = { radar: 0, quantity: 0 }
+const WATCHLIST_NUMERIC_KEYS: readonly WatchlistSortKey[] = [
+  'radar', 'current_price', 'change_pct', 'cumulative_pnl', 'trade_count',
+]
+const WATCHLIST_DECIMALS: Partial<Record<WatchlistSortKey, number>> = { radar: 0, trade_count: 0 }
+
+const positionFilterKind = (key: PositionSortKey): ColumnFilterKind =>
+  key === 'symbol' ? 'text' : 'number'
+
+const watchlistFilterKind = (key: WatchlistSortKey): ColumnFilterKind => {
+  if (key === 'symbol' || key === 'holding' || key === 'style') return 'text'
+  if (key === 'build_time' || key === 'close_time') return 'date'
+  return 'number'
+}
 
 /** 关注列表用的已平仓交易摘要 */
 type WatchTrade = {
@@ -138,19 +160,11 @@ const WATCHLIST_SORT_KEYS: readonly WatchlistSortKey[] = [
  * 点击列头的三态循环：默认方向 → 反向 → 取消排序。
  * 数值列默认降序（先看最大），代码列默认升序。
  */
-export const nextPositionSort = (prev: PositionSort, key: PositionSortKey): PositionSort => {
-  const defaultDir = key === 'symbol' ? 'asc' : 'desc'
-  if (!prev || prev.key !== key) return { key, dir: defaultDir }
-  if (prev.dir === defaultDir) return { key, dir: defaultDir === 'asc' ? 'desc' : 'asc' }
-  return null
-}
+export const nextPositionSort = (prev: PositionSort, key: PositionSortKey): PositionSort =>
+  nextSort(prev, key, key === 'symbol' ? 'asc' : 'desc')
 
-export const nextWatchlistSort = (prev: WatchlistSort, key: WatchlistSortKey): WatchlistSort => {
-  const defaultDir = key === 'symbol' || key === 'style' ? 'asc' : 'desc'
-  if (!prev || prev.key !== key) return { key, dir: defaultDir }
-  if (prev.dir === defaultDir) return { key, dir: defaultDir === 'asc' ? 'desc' : 'asc' }
-  return null
-}
+export const nextWatchlistSort = (prev: WatchlistSort, key: WatchlistSortKey): WatchlistSort =>
+  nextSort(prev, key, key === 'symbol' || key === 'style' ? 'asc' : 'desc')
 
 /**
  * 按指定列排序持仓。
@@ -239,6 +253,9 @@ export default function StocksPage() {
   const [watchlistSort, setWatchlistSort] = useState<WatchlistSort>(
     () => loadSort(WATCHLIST_SORT_STORAGE_KEY, WATCHLIST_SORT_KEYS),
   )
+  // 列头过滤状态：持仓表所有账户共用一套条件，关注列表单独一套
+  const [positionFilters, setPositionFilters] = useState<ArchiveFilters>({})
+  const [watchlistFilters, setWatchlistFilters] = useState<ArchiveFilters>({})
 
   useEffect(() => {
     saveSort(POSITION_SORT_STORAGE_KEY, positionSort)
@@ -1460,18 +1477,30 @@ export default function StocksPage() {
     const alignCls = align === 'left' ? 'text-left' : align === 'center' ? 'text-center' : 'text-right'
     return (
       <th className={`${alignCls} ${widthClass} px-4 py-2 text-[11px] font-semibold text-muted-foreground`}>
-        <button
-          type="button"
-          onClick={() => togglePositionSort(key)}
-          className={`inline-flex items-center gap-0.5 select-none transition-colors hover:text-foreground ${active ? 'text-foreground' : ''}`}
-          aria-sort={active ? (positionSort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-          title={stockT('stocksPage.messages.sortHint')}
-        >
-          <span>{label}</span>
-          <span className={`text-[9px] leading-none ${active ? '' : 'opacity-30'}`}>
-            {active ? (positionSort!.dir === 'asc' ? '▲' : '▼') : '⇅'}
-          </span>
-        </button>
+        <div className="inline-flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => togglePositionSort(key)}
+            className={`inline-flex items-center gap-0.5 select-none transition-colors hover:text-foreground ${active ? 'text-foreground' : ''}`}
+            aria-sort={active ? (positionSort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            title={stockT('stocksPage.messages.sortHint')}
+          >
+            <span>{label}</span>
+            <span className={`text-[9px] leading-none ${active ? '' : 'opacity-30'}`}>
+              {active ? (positionSort!.dir === 'asc' ? '▲' : '▼') : '⇅'}
+            </span>
+          </button>
+          <ColumnFilterButton
+            columnKey={key}
+            label={label}
+            kind={positionFilterKind(key)}
+            filter={positionFilters[key]}
+            onChange={next => setPositionFilter(key, next)}
+            options={key === 'symbol' ? positionSymbolOptions : undefined}
+            stats={positionFilterKind(key) === 'number' ? positionStats[key] ?? null : null}
+            decimals={POSITION_DECIMALS[key] ?? 2}
+          />
+        </div>
       </th>
     )
   }
@@ -1485,19 +1514,36 @@ export default function StocksPage() {
     const active = watchlistSort?.key === key
     const alignCls = align === 'left' ? 'text-left' : align === 'center' ? 'text-center' : 'text-right'
     return (
-      <th className={`${alignCls} ${widthClass} px-3 py-2 text-[11px] font-semibold text-muted-foreground`}>
-        <button
-          type="button"
-          onClick={() => toggleWatchlistSort(key)}
-          className={`inline-flex items-center gap-0.5 select-none transition-colors hover:text-foreground ${active ? 'text-foreground' : ''}`}
-          aria-sort={active ? (watchlistSort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-          title={stockT('stocksPage.messages.sortHint')}
-        >
-          <span>{label}</span>
-          <span className={`text-[9px] leading-none ${active ? '' : 'opacity-30'}`}>
-            {active ? (watchlistSort!.dir === 'asc' ? '▲' : '▼') : '⇅'}
-          </span>
-        </button>
+      <th className={`${alignCls} ${widthClass} px-4 py-2 text-[11px] font-semibold text-muted-foreground`}>
+        <div className="inline-flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => toggleWatchlistSort(key)}
+            className={`inline-flex items-center gap-0.5 select-none transition-colors hover:text-foreground ${active ? 'text-foreground' : ''}`}
+            aria-sort={active ? (watchlistSort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            title={stockT('stocksPage.messages.sortHint')}
+          >
+            <span>{label}</span>
+            <span className={`text-[9px] leading-none ${active ? '' : 'opacity-30'}`}>
+              {active ? (watchlistSort!.dir === 'asc' ? '▲' : '▼') : '⇅'}
+            </span>
+          </button>
+          <ColumnFilterButton
+            columnKey={key}
+            label={label}
+            kind={watchlistFilterKind(key)}
+            filter={watchlistFilters[key]}
+            onChange={next => setWatchlistFilter(key, next)}
+            options={
+              key === 'symbol' ? watchlistSymbolOptions
+                : key === 'holding' ? ['持仓', '未持仓']
+                  : key === 'style' ? watchlistStyleOptions
+                    : undefined
+            }
+            stats={watchlistFilterKind(key) === 'number' ? watchlistStats[key] ?? null : null}
+            decimals={WATCHLIST_DECIMALS[key] ?? 2}
+          />
+        </div>
       </th>
     )
   }
@@ -1626,6 +1672,73 @@ export default function StocksPage() {
     if (typeof av === 'number' && typeof bv === 'number') return sign * (av - bv)
     return sign * String(av).localeCompare(String(bv))
   }
+
+  // ---- 列头过滤：持仓明细 + 关注列表 ----
+
+  const allPositions = useMemo(
+    () => (portfolio?.accounts || []).flatMap(account => account.positions),
+    [portfolio],
+  )
+
+  /** 持仓过滤取值：雷达分和人民币市值是派生列，其余直接取字段 */
+  const positionValueOf = (pos: Position, key: string): unknown => {
+    if (key === 'symbol') return pos.symbol
+    if (key === 'radar') return radarScoreOf(pos)
+    if (key === 'market_value') return pos.market_value_cny ?? pos.market_value
+    return (pos as unknown as Record<string, unknown>)[key]
+  }
+
+  /** 关注列表过滤取值：与排序口径一致；持仓列转成中文，多选列表才可读 */
+  const watchlistValueOf = (stock: Stock, key: string): unknown => {
+    if (key === 'holding') {
+      const market = (stock.market || 'CN').toUpperCase()
+      const held = !!positionByStockKey.get(`${stock.market || 'CN'}:${stock.symbol}`)
+        || !!openPositionByStockKey.get(`${market}:${stock.symbol}`)
+      return held ? '持仓' : '未持仓'
+    }
+    return watchlistSortValue(stock, key as WatchlistSortKey)
+  }
+
+  const positionStats = useMemo(
+    () => computeColumnStatsMap(allPositions, positionFilters, POSITION_NUMERIC_KEYS, positionValueOf),
+    // positionValueOf 依赖 radarScoreOf，后者已随 radarScores 变化
+    [allPositions, positionFilters, radarScoreOf],
+  )
+
+  const watchlistStats = useMemo(
+    () => computeColumnStatsMap(stocks, watchlistFilters, WATCHLIST_NUMERIC_KEYS, watchlistValueOf),
+    // watchlistValueOf 依赖行情与交易摘要，这些变化时重算
+    [stocks, watchlistFilters, watchlistSortValue],
+  )
+
+  const positionSymbolOptions = useMemo(() => allPositions.map(p => p.symbol), [allPositions])
+  const watchlistSymbolOptions = useMemo(() => stocks.map(s => s.symbol), [stocks])
+  const watchlistStyleOptions = useMemo(
+    () => stocks.map(s => String(watchlistSortValue(s, 'style') ?? '')).filter(Boolean),
+    [stocks, watchlistSortValue],
+  )
+
+  const setPositionFilter = useCallback((key: string, next: ColumnFilter | undefined) => {
+    setPositionFilters(prev => mergeColumnFilter(prev, key, next))
+  }, [])
+  const setWatchlistFilter = useCallback((key: string, next: ColumnFilter | undefined) => {
+    setWatchlistFilters(prev => mergeColumnFilter(prev, key, next))
+  }, [])
+
+  /** 关注列表过滤后的行集合：市场切换、仅提醒、列头过滤三者取交集 */
+  const visibleWatchlist = useMemo(
+    () => filterRows(stocks, watchlistFilters, watchlistValueOf)
+      .filter(s => !stockListFilter || s.market === stockListFilter)
+      .filter(stock => {
+        if (tour?.active || !watchlistOnlyAlerts) return true
+        const { suggestion } = getSuggestionForStock(stock.symbol, stock.market)
+        return !!suggestion?.should_alert
+      }),
+    [stocks, watchlistFilters, stockListFilter, watchlistOnlyAlerts, tour, getSuggestionForStock],
+  )
+
+  const filteredPositionsOf = (list: Position[]) =>
+    filterRows(list, positionFilters, positionValueOf)
 
   const toggleAccountExpanded = (id: number) => {
     setExpandedAccounts(prev => {
@@ -2087,6 +2200,14 @@ export default function StocksPage() {
                     <p className="text-[13px] text-muted-foreground text-center py-8">{stockT('stocksPage.messages.noPositions')}</p>
                   ) : (
                     <>
+                      <div className="flex items-center justify-end px-4 pt-2">
+                        <FilterSummary
+                          shown={filteredPositionsOf(account.positions).length}
+                          total={account.positions.length}
+                          activeCount={countActiveFilters(positionFilters)}
+                          onClear={() => setPositionFilters({})}
+                        />
+                      </div>
                       {/* Desktop Table */}
                       <div className="hidden md:block overflow-x-auto scrollbar">
                         <table className="w-full">
@@ -2107,7 +2228,7 @@ export default function StocksPage() {
                             </tr>
                           </thead>
                           <tbody>
-                            {sortPositions(account.positions, positionSort, radarScoreOf).map((pos, i) => {
+                            {sortPositions(filteredPositionsOf(account.positions), positionSort, radarScoreOf).map((pos, i) => {
                               const stock = stocks.find(s => s.id === pos.stock_id)
                               const badge = marketBadge(pos.market)
                               const isForeign = pos.market === 'HK' || pos.market === 'US'
@@ -2116,7 +2237,7 @@ export default function StocksPage() {
                               return (
                                 <tr
                                   key={pos.id}
-                                  draggable={!positionSort}
+                                  draggable={!positionSort && countActiveFilters(positionFilters) === 0}
                                   onDragStart={(e) => {
                                     positionDragSnapshotRef.current = portfolioRaw ? JSON.parse(JSON.stringify(portfolioRaw)) : null
                                     setDraggingPositionId(pos.id)
@@ -2299,7 +2420,7 @@ export default function StocksPage() {
 
                       {/* Mobile Cards */}
                       <div className="md:hidden divide-y divide-border/30">
-                        {sortPositions(account.positions, positionSort, radarScoreOf).map(pos => {
+                        {sortPositions(filteredPositionsOf(account.positions), positionSort, radarScoreOf).map(pos => {
                           const stock = stocks.find(s => s.id === pos.stock_id)
                           const badge = marketBadge(pos.market)
                           const changeColor = marketSignTextClass(pos.change_pct)
@@ -2307,7 +2428,7 @@ export default function StocksPage() {
                           return (
                             <div
                               key={pos.id}
-                              draggable={!positionSort}
+                              draggable={!positionSort && countActiveFilters(positionFilters) === 0}
                               onDragStart={(e) => {
                                 positionDragSnapshotRef.current = portfolioRaw ? JSON.parse(JSON.stringify(portfolioRaw)) : null
                                 setDraggingPositionId(pos.id)
@@ -2503,6 +2624,12 @@ export default function StocksPage() {
           <div className="flex items-center justify-between mb-3">
             <div className="text-[11px] text-muted-foreground">{stockT('stocksPage.messages.filter')}</div>
             <div className="flex items-center gap-2">
+              <FilterSummary
+                shown={visibleWatchlist.length}
+                total={stocks.length}
+                activeCount={countActiveFilters(watchlistFilters)}
+                onClear={() => setWatchlistFilters({})}
+              />
               <button
                 onClick={() => setWatchlistOnlyAlerts(!watchlistOnlyAlerts)}
                 className={`text-[11px] px-2.5 py-1 rounded-md border transition-colors ${
@@ -2523,33 +2650,32 @@ export default function StocksPage() {
             </div>
           ) : (
             <div className="overflow-x-auto scrollbar">
-              <table className="w-full min-w-[1080px]">
+              <table className="w-full min-w-[960px]">
                 <thead>
                   <tr className="border-b border-border/30 bg-accent/20">
                     {renderWatchlistTh('symbol', stockT('stocksPage.messages.stock'), 'left', 'w-[1%] whitespace-nowrap')}
                     {renderWatchlistTh('radar', stockT('stocksPage.messages.radar'), 'left', 'w-[140px]')}
-                    {renderWatchlistTh('holding', stockT('stocksPage.messages.holding'), 'center', 'w-[64px]')}
-                    {renderWatchlistTh('current_price', stockT('stocksPage.messages.currentPrice'), 'right', 'w-[88px]')}
-                    {renderWatchlistTh('change_pct', stockT('stocksPage.messages.change'), 'right', 'w-[78px]')}
-                    {renderWatchlistTh('build_time', stockT('stocksPage.messages.buildTime'), 'center', 'w-[96px]')}
-                    {renderWatchlistTh('close_time', stockT('stocksPage.messages.closeTime'), 'center', 'w-[96px]')}
-                    {renderWatchlistTh('cumulative_pnl', stockT('stocksPage.messages.cumulativePnl'), 'right', 'w-[108px]')}
-                    {renderWatchlistTh('trade_count', stockT('stocksPage.messages.tradeCount'), 'center', 'w-[112px]')}
-                    {renderWatchlistTh('style', stockT('stocksPage.messages.style'), 'center', 'w-[64px]')}
+                    {renderWatchlistTh('holding', stockT('stocksPage.messages.holding'), 'center')}
+                    {renderWatchlistTh('current_price', stockT('stocksPage.messages.currentPrice'), 'right')}
+                    {renderWatchlistTh('change_pct', stockT('stocksPage.messages.change'), 'right')}
+                    {renderWatchlistTh('build_time', stockT('stocksPage.messages.buildTime'), 'center')}
+                    {renderWatchlistTh('close_time', stockT('stocksPage.messages.closeTime'), 'center')}
+                    {renderWatchlistTh('cumulative_pnl', stockT('stocksPage.messages.cumulativePnl'), 'right')}
+                    {renderWatchlistTh('trade_count', stockT('stocksPage.messages.tradeCount'), 'center')}
+                    {renderWatchlistTh('style', stockT('stocksPage.messages.style'), 'center')}
                     <th className="w-[184px] px-3 py-2 text-center text-[11px] font-semibold text-muted-foreground">{stockT('stocksPage.messages.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {stocks
-                    .filter(s => !stockListFilter || s.market === stockListFilter)
+                  {visibleWatchlist.length === 0 && (
+                    <tr>
+                      <td colSpan={11} className="py-12 text-center text-[13px] text-muted-foreground">没有符合当前过滤条件的记录。</td>
+                    </tr>
+                  )}
+                  {visibleWatchlist
                     .sort((a, b) => watchlistSort
                       ? compareWatchlistStocks(a, b)
                       : Number(a.sort_order || 0) - Number(b.sort_order || 0) || a.id - b.id)
-                    .filter(stock => {
-                      if (tour?.active || !watchlistOnlyAlerts) return true
-                      const { suggestion } = getSuggestionForStock(stock.symbol, stock.market)
-                      return !!suggestion?.should_alert
-                    })
                     .map(stock => {
                       const quoteKey = `${stock.market}:${stock.symbol}`
                       const quote = getStockQuote(quoteKey)
@@ -2576,21 +2702,21 @@ export default function StocksPage() {
                           role={tour?.active && tour.step === 'stock' ? 'button' : undefined}
                           tabIndex={tour?.active && tour.step === 'stock' ? 0 : undefined}
                           onKeyDown={e => { if (tour?.active && tour.step === 'stock' && ['Enter', ' '].includes(e.key)) { e.preventDefault(); void tour.selectStock(stock.id) } }}
-                          draggable={stockListFilter === '' && !watchlistOnlyAlerts && !watchlistSort}
+                          draggable={stockListFilter === '' && !watchlistOnlyAlerts && !watchlistSort && countActiveFilters(watchlistFilters) === 0}
                           onDragStart={(e) => {
-                            if (stockListFilter !== '' || watchlistOnlyAlerts || watchlistSort) return
+                            if (stockListFilter !== '' || watchlistOnlyAlerts || watchlistSort || countActiveFilters(watchlistFilters) > 0) return
                             watchDragSnapshotRef.current = stocks
                             setDraggingWatchStockId(stock.id)
                             e.dataTransfer.effectAllowed = 'move'
                           }}
                           onDragOver={(e) => {
-                            if (stockListFilter !== '' || watchlistOnlyAlerts || watchlistSort) return
+                            if (stockListFilter !== '' || watchlistOnlyAlerts || watchlistSort || countActiveFilters(watchlistFilters) > 0) return
                             e.preventDefault()
                             e.dataTransfer.dropEffect = 'move'
                             if (draggingWatchStockId != null) previewWatchlistReorder(draggingWatchStockId, stock.id)
                           }}
                           onDrop={(e) => {
-                            if (stockListFilter !== '' || watchlistOnlyAlerts || watchlistSort) return
+                            if (stockListFilter !== '' || watchlistOnlyAlerts || watchlistSort || countActiveFilters(watchlistFilters) > 0) return
                             e.preventDefault()
                             if (draggingWatchStockId != null) commitWatchlistReorder()
                             setDraggingWatchStockId(null)
@@ -2607,7 +2733,7 @@ export default function StocksPage() {
                             setAgentDialogStock(stock)
                           }}
                         >
-                          <td className="whitespace-nowrap px-3 py-2.5">
+                          <td className="whitespace-nowrap px-4 py-2.5">
                             <span className={`mr-1.5 rounded px-1 py-0.5 text-[9px] ${marketBadge(stock.market).style}`}>{marketBadge(stock.market).label}</span>
                             <button
                               type="button"
@@ -2626,7 +2752,7 @@ export default function StocksPage() {
                               {stock.asset_type === 'etf' && <Badge variant="secondary" className="ml-1">{stockT('stocksPage.assetTypes.etf')}</Badge>}
                             </button>
                           </td>
-                          <td className="px-3 py-2.5 align-middle">
+                          <td className="px-4 py-2.5 align-middle">
                             {(suggestion || kline || radarScore != null) ? (
                               <div className="flex w-[104px] flex-col items-start gap-1">
                                 {(suggestion || kline) && (
@@ -2650,31 +2776,31 @@ export default function StocksPage() {
                               <span className="text-[10px] text-muted-foreground/50">—</span>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-center">
+                          <td className="px-4 py-2.5 text-center">
                             {held ? <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600">{stockT('stocksPage.messages.holding')}</span> : null}
                           </td>
-                          <td title={quoteHint(quote || {})} className={`px-3 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
+                          <td title={quoteHint(quote || {})} className={`px-4 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
                             {hasQuotePrice(quote?.current_price) ? formatQuotePrice(quote!.current_price!, stock.asset_type, stock.market) : '—'}
                           </td>
-                          <td className={`px-3 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
+                          <td className={`px-4 py-2.5 text-right font-mono text-[12px] ${changeColor}`}>
                             {quote?.change_pct != null ? `${quote.change_pct >= 0 ? '+' : ''}${quote.change_pct.toFixed(2)}%` : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[11px] text-muted-foreground">{hasBuy ? (formatTradeDay(openedAt) || '-') : ''}</td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[11px] text-muted-foreground">{!hasBuy ? '' : (held || !closedAt ? '-' : formatTradeDay(closedAt))}</td>
-                          <td className={`px-3 py-2.5 text-right font-mono text-[12px] ${marketSignTextClass(cumulativePnl)}`}>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-center font-mono text-[12px] text-muted-foreground">{hasBuy ? (formatTradeDay(openedAt) || '-') : ''}</td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-center font-mono text-[12px] text-muted-foreground">{!hasBuy ? '' : (held || !closedAt ? '-' : formatTradeDay(closedAt))}</td>
+                          <td className={`px-4 py-2.5 text-right font-mono text-[12px] ${marketSignTextClass(cumulativePnl)}`}>
                             {!hasBuy ? '' : hasPnl ? `${cumulativePnl >= 0 ? '+' : ''}${formatMoney(cumulativePnl)}` : '-'}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-center font-mono text-[10px] text-muted-foreground">
+                          <td className="whitespace-nowrap px-4 py-2.5 text-center font-mono text-[12px] text-muted-foreground">
                             {hasBuy ? `${sellCount}/${buyCount}` : ''}
                           </td>
-                          <td className="px-3 py-2.5 text-center">
+                          <td className="px-4 py-2.5 text-center">
                             {style ? (
                               <span className={`rounded px-1.5 py-0.5 text-[10px] ${style === 'short' ? 'bg-rose-500/10 text-rose-600' : style === 'long' ? 'bg-blue-500/10 text-blue-600' : 'bg-amber-500/10 text-amber-600'}`}>
                                 {tradeStyleLabel(style)}
                               </span>
                             ) : <span className="text-[10px] text-muted-foreground/50">—</span>}
                           </td>
-                          <td className="px-3 py-2.5">
+                          <td className="px-4 py-2.5">
                             <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
                               <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openKlineDialog(stock.symbol, stock.market, stock.name, held)} title={stockT('stocksPage.messages.klineIndicator')}>
                                 <BarChart3 className="h-3 w-3" />
