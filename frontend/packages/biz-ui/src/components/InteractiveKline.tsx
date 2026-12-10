@@ -204,17 +204,42 @@ export function classifyBollPosition(
   return 'inside'
 }
 
-export function interpretMacdStatus(
-  dif: number | null | undefined,
-  dea: number | null | undefined,
-  prevDif: number | null | undefined,
-  prevDea: number | null | undefined,
-): string | null {
-  if (dif == null || dea == null) return null
-  if (prevDif != null && prevDea != null) {
-    if (prevDif <= prevDea && dif > dea) return 'goldenCross'
-    if (prevDif >= prevDea && dif < dea) return 'deathCross'
+// 交叉窗口必须与后端一致：MACD 用 2 日（交叉当日 + 之后 2 根），KDJ 用 1 日（当日 + 次日）。
+// 天数口径同后端 _detect_cross_within_window：交叉当日为 1。
+const MACD_CROSS_WINDOW = 2
+const KDJ_CROSS_WINDOW = 1
+
+export function detectCrossWithinWindow(
+  aValues: Array<number | null>,
+  bValues: Array<number | null>,
+  window: number,
+): { key: 'goldenCross' | 'deathCross' | null; days: number | null } {
+  if (aValues.length < 2 || bValues.length < 2) return { key: null, days: null }
+  for (let i = aValues.length - 2; i >= 0; i--) {
+    const a0 = aValues[i]
+    const b0 = bValues[i]
+    const a1 = aValues[i + 1]
+    const b1 = bValues[i + 1]
+    if (a0 == null || b0 == null || a1 == null || b1 == null) continue
+    const golden = a0 <= b0 && a1 > b1
+    const death = a0 >= b0 && a1 < b1
+    if (!golden && !death) continue
+    const days = aValues.length - 1 - i
+    const inWindow = days - 1 <= window
+    return { key: inWindow ? (golden ? 'goldenCross' : 'deathCross') : null, days }
   }
+  return { key: null, days: null }
+}
+
+export function interpretMacdStatus(
+  difValues: Array<number | null>,
+  deaValues: Array<number | null>,
+): string | null {
+  const dif = difValues[difValues.length - 1]
+  const dea = deaValues[deaValues.length - 1]
+  if (dif == null || dea == null) return null
+  const { key } = detectCrossWithinWindow(difValues, deaValues, MACD_CROSS_WINDOW)
+  if (key) return key
   if (dif > dea) return 'difAboveDea'
   if (dif < dea) return 'difBelowDea'
   return null
@@ -222,28 +247,48 @@ export function interpretMacdStatus(
 
 export function interpretRsiStatus(value: number | null | undefined): string | null {
   if (value == null) return null
-  if (value >= 80) return 'overbought'
-  if (value >= 70) return 'strong'
-  if (value <= 20) return 'oversold'
-  if (value <= 30) return 'weak'
+  // 阈值与后端一致：>80 超买、>70 偏强、<20 超卖、<30 偏弱
+  if (value > 80) return 'overbought'
+  if (value > 70) return 'strong'
+  if (value < 20) return 'oversold'
+  if (value < 30) return 'weak'
   return 'neutral'
 }
 
 export function interpretKdjStatus(
-  k: number | null | undefined,
-  d: number | null | undefined,
-  j: number | null | undefined,
-  prevK: number | null | undefined,
-  prevD: number | null | undefined,
+  kValues: Array<number | null>,
+  dValues: Array<number | null>,
+  jValues: Array<number | null>,
+): { key: string; extra: string | null } | null {
+  const k = kValues[kValues.length - 1]
+  const d = dValues[dValues.length - 1]
+  const j = jValues[jValues.length - 1]
+  if (k == null || d == null) return null
+  const { key } = detectCrossWithinWindow(kValues, dValues, KDJ_CROSS_WINDOW)
+  const state = key === 'goldenCross'
+    ? 'kdjGolden'
+    : key === 'deathCross'
+      ? 'kdjDeath'
+      : k > d ? 'kdjAbove' : 'kdjBelow'
+  // 后端 kdj_status 只在 J>100 / J<0 时追加超买/超卖，这里保持同一阈值
+  const extra = j == null ? null : j > 100 ? 'overbought' : j < 0 ? 'oversold' : null
+  return { key: state, extra }
+}
+
+export function interpretBollStatus(
+  close: number | null | undefined,
+  upper: number | null | undefined,
+  lower: number | null | undefined,
+  width: number | null | undefined,
 ): string | null {
-  if (k != null && d != null && prevK != null && prevD != null) {
-    if (prevK <= prevD && k > d) return 'kdjGolden'
-    if (prevK >= prevD && k < d) return 'kdjDeath'
-  }
-  if (j == null) return null
-  if (j >= 80) return 'overbought'
-  if (j <= 20) return 'oversold'
-  return 'neutral'
+  // 与后端一致：突破/跌破优先，通道内按带宽分档（<5 收口、>15 开口、其余正常）
+  if (close == null || upper == null || lower == null) return null
+  if (close > upper) return 'breakout'
+  if (close < lower) return 'breakdown'
+  if (width == null || width <= 0) return 'inside'
+  if (width < 5) return 'bollSqueeze'
+  if (width > 15) return 'bollExpand'
+  return 'bollNormal'
 }
 
 export function interpretMacdHistTrend(values: Array<number | null>): string | null {
@@ -297,12 +342,12 @@ export function interpretBollTrend(
 type GroupStatus = { key: string; extra?: string | null; sign?: number }
 
 const BULLISH_GROUP_STATUSES = new Set([
-  'goldenCross', 'difAboveDea', 'oversold', 'strong', 'kdjGolden',
+  'goldenCross', 'difAboveDea', 'oversold', 'strong', 'kdjGolden', 'kdjAbove',
   'histUp', 'histReversalDown', 'bollUpTrend', 'breakdown',
 ])
 // 突破上轨按均值回归视为过热（评分 -1），徽标颜色必须与评分方向一致
 const BEARISH_GROUP_STATUSES = new Set([
-  'deathCross', 'difBelowDea', 'overbought', 'weak', 'kdjDeath',
+  'deathCross', 'difBelowDea', 'overbought', 'weak', 'kdjDeath', 'kdjBelow',
   'histDown', 'histReversalUp', 'bollDownTrend', 'breakout',
 ])
 
@@ -574,44 +619,32 @@ export default function InteractiveKline(props: {
     }
     return m
   }, [series.klines])
-  const bollPosition = useMemo(() => {
-    const i = series.klines.length - 1
-    if (i < 0) return null
-    return classifyBollPosition(series.klines[i].close, series.boll.upper[i], series.boll.lower[i])
-  }, [series])
   const groupStatuses = useMemo(() => {
     const i = series.klines.length - 1
     if (i < 0) return { macd: null, rsi: null, kdj: null, boll: null }
     const histTrail = series.macd.hist.slice(Math.max(0, i - 4), i + 1)
+    const kdjStatus = interpretKdjStatus(series.kdj.k, series.kdj.d, series.kdj.j)
     const kdjSpread = interpretKdjSpread(series.kdj.k, series.kdj.d)
-    const bollTrend = interpretBollTrend(series.ma20, series.klines[i].close)
+    const close = series.klines[i].close
+    const upper = series.boll.upper[i]
+    const lower = series.boll.lower[i]
+    const mid = series.boll.mid[i]
+    const width = upper != null && lower != null && mid ? ((upper - lower) / mid) * 100 : null
+    const bollKey = interpretBollStatus(close, upper, lower, width)
     return {
       macd: {
-        key: interpretMacdStatus(
-          series.macd.macd[i],
-          series.macd.signal[i],
-          i > 0 ? series.macd.macd[i - 1] : null,
-          i > 0 ? series.macd.signal[i - 1] : null,
-        ) || 'neutral',
+        key: interpretMacdStatus(series.macd.macd, series.macd.signal) || 'neutral',
         extra: interpretMacdHistReversal(histTrail) || interpretMacdHistTrend(histTrail),
       },
       rsi: { key: interpretRsiStatus(series.rsi6[i]) || 'neutral' },
-      kdj: kdjSpread
-        ? { key: kdjSpread.key, sign: kdjSpread.sign }
-        : {
-            key: interpretKdjStatus(
-              series.kdj.k[i],
-              series.kdj.d[i],
-              series.kdj.j[i],
-              i > 0 ? series.kdj.k[i - 1] : null,
-              i > 0 ? series.kdj.d[i - 1] : null,
-            ) || 'neutral',
-          },
-      boll: bollPosition === 'inside' && bollTrend
-        ? { key: bollTrend }
-        : bollPosition ? { key: bollPosition } : null,
+      kdj: kdjStatus ? {
+        key: kdjStatus.key,
+        // 后端把开口变化单列；没有超买超卖时补上，避免信息丢失
+        extra: kdjStatus.extra ?? (kdjSpread ? kdjSpread.key : null),
+      } : null,
+      boll: bollKey ? { key: bollKey, extra: interpretBollTrend(series.ma20, close) } : null,
     }
-  }, [series, bollPosition])
+  }, [series])
 
   const renderGroupStatus = (status: GroupStatus | null) => status ? (
     <span className={marketSignTextClass(groupStatusSign(status))}>

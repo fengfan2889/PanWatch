@@ -1,9 +1,10 @@
 # PanWatch 技术指标说明
 
-- 更新日期：2026-12-08
+- 更新日期：2026-12-10
 - 适用范围：K 线摘要、技术指标徽标、评分卡、AI 上下文、K 线图副图
 - 单一数据源：`src/platform/marketdata/collectors/kline_collector.py`
 - 评分实现：`frontend/src/lib/kline-scorer.ts`、`frontend/packages/biz-ui/src/components/kline-summary-dialog.tsx`
+- 副图状态徽标：`frontend/packages/biz-ui/src/components/InteractiveKline.tsx`。K 线副图标题右侧的状态由前端用本地 K 线重算（`detectCrossWithinWindow`、`interpretMacdStatus`、`interpretKdjStatus`、`interpretRsiStatus`、`interpretBollStatus`），**窗口与阈值必须与本文一致**，否则同一只股票会出现“图上说中性、摘要说金叉”。
 - 详细 MACD 设计文档：`docs/macd-signal-enhancement.zh-CN.md`
 
 此前项目只有 MACD 信号增强的专项设计文档，没有覆盖全部技术指标的统一说明。本文是现有指标的清单与口径说明。
@@ -340,6 +341,7 @@ volume_ratio = 今日成交量 / 5日均量
 1. `kline_collector.py` 的计算与摘要字段；
 2. `KlineSummaryData` 类型定义；
 3. `kline-scorer.ts` 和 `kline-summary-dialog.tsx` 的评分逻辑；
-4. 中英文案 `frontend/src/i18n/locales/{zh-CN,en-US}/biz-ui.ts`；
-5. AI 上下文、TradingAgents 工具、研报与异动签名字段；
-6. 本文清单与对应测试。
+4. `InteractiveKline.tsx` 的副图状态判定（交叉窗口、阈值、带宽分档）；
+5. 中英文案 `frontend/src/i18n/locales/{zh-CN,en-US}/biz-ui.ts`；
+6. AI 上下文、TradingAgents 工具、研报与异动签名字段；
+7. 本文清单与对应测试。
