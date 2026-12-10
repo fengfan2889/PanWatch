@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildCrossMarkers,
+  buildThresholdMarkers,
+  computeCrossEvents,
   detectCrossWithinWindow,
   interpretBollStatus,
   interpretBollTrend,
@@ -20,13 +23,14 @@ describe('indicator group status', () => {
   })
 
   it('reads MACD crosses with the same two-day window as the backend', () => {
-    expect(interpretMacdStatus([9, 12], [10, 10])).toBe('goldenCross')
-    // 交叉当日 + 之后 2 根仍在窗口内
-    expect(interpretMacdStatus([9, 12, 12, 12], [10, 10, 10, 10])).toBe('goldenCross')
-    // 第 3 根起只给相对位置
-    expect(interpretMacdStatus([9, 12, 12, 12, 12], [10, 10, 10, 10, 10])).toBe('difAboveDea')
-    expect(interpretMacdStatus([12, 9, 9], [10, 10, 10])).toBe('deathCross')
-    expect(interpretMacdStatus([null, 12], [10, 10])).toBe('difAboveDea')
+    expect(interpretMacdStatus([9, 12], [10, 10])).toEqual({ key: 'goldenCross', days: 1 })
+    // 交叉当日 + 之后 2 根仍在窗口内，括号里的天数供徽标显示
+    expect(interpretMacdStatus([9, 12, 12, 12], [10, 10, 10, 10])).toEqual({ key: 'goldenCross', days: 3 })
+    // 第 3 根起只给相对位置，天数不再显示
+    expect(interpretMacdStatus([9, 12, 12, 12, 12], [10, 10, 10, 10, 10]))
+      .toEqual({ key: 'difAboveDea', days: null })
+    expect(interpretMacdStatus([12, 9, 9], [10, 10, 10])).toEqual({ key: 'deathCross', days: 2 })
+    expect(interpretMacdStatus([null, 12], [10, 10])).toEqual({ key: 'difAboveDea', days: null })
     expect(interpretMacdStatus([], [])).toBeNull()
   })
 
@@ -44,20 +48,25 @@ describe('indicator group status', () => {
   })
 
   it('reads KDJ cross on the crossover bar and the next day only', () => {
-    expect(interpretKdjStatus([50, 70], [60, 60], [40, 80])).toEqual({ key: 'kdjGolden', extra: null })
-    expect(interpretKdjStatus([50, 70, 72], [60, 60, 60], [40, 80, 84])).toEqual({ key: 'kdjGolden', extra: null })
+    expect(interpretKdjStatus([50, 70], [60, 60], [40, 80]))
+      .toEqual({ key: 'kdjGolden', extra: null, days: 1 })
+    expect(interpretKdjStatus([50, 70, 72], [60, 60, 60], [40, 80, 84]))
+      .toEqual({ key: 'kdjGolden', extra: null, days: 2 })
     // 第 3 根起退回 K/D 相对位置，与后端 kdj_cross 的 1 日窗口一致
     expect(interpretKdjStatus([50, 70, 72, 72], [60, 60, 60, 60], [40, 80, 84, 84]))
-      .toEqual({ key: 'kdjAbove', extra: null })
+      .toEqual({ key: 'kdjAbove', extra: null, days: null })
     expect(interpretKdjStatus([70, 50, 48, 48], [60, 60, 60, 60], [80, 40, 36, 36]))
-      .toEqual({ key: 'kdjBelow', extra: null })
+      .toEqual({ key: 'kdjBelow', extra: null, days: null })
   })
 
   it('appends J extremes only beyond 100 / below 0, like the backend', () => {
-    expect(interpretKdjStatus([70, 70], [60, 60], [80, 101])).toEqual({ key: 'kdjAbove', extra: 'overbought' })
-    expect(interpretKdjStatus([50, 50], [60, 60], [20, -1])).toEqual({ key: 'kdjBelow', extra: 'oversold' })
+    expect(interpretKdjStatus([70, 70], [60, 60], [80, 101]))
+      .toEqual({ key: 'kdjAbove', extra: 'overbought', days: null })
+    expect(interpretKdjStatus([50, 50], [60, 60], [20, -1]))
+      .toEqual({ key: 'kdjBelow', extra: 'oversold', days: null })
     // J 在 80/20 之间不标注，避免和开口变化抢同一行
-    expect(interpretKdjStatus([70, 70], [60, 60], [80, 85])).toEqual({ key: 'kdjAbove', extra: null })
+    expect(interpretKdjStatus([70, 70], [60, 60], [80, 85]))
+      .toEqual({ key: 'kdjAbove', extra: null, days: null })
   })
 
   it('classifies BOLL status with the backend bandwidth buckets', () => {
@@ -94,5 +103,61 @@ describe('indicator group status', () => {
     expect(interpretBollTrend([12, 11, 10], 10)).toBe('bollDownTrend')
     expect(interpretBollTrend([12, 11, 10], 12)).toBeNull()
     expect(interpretBollTrend([10, 11], 12)).toBeNull()
+  })
+})
+
+describe('cross point markers', () => {
+  const dates = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']
+  const texts = { golden: '金叉', death: '死叉' }
+  const colors = { up: '#ef4444', down: '#10b981' }
+  const rsiUpper = { text: '上穿70', position: 'aboveBar' as const, shape: 'arrowDown' as const, color: '#ef4444' }
+  const rsiLower = { text: '下穿30', position: 'belowBar' as const, shape: 'arrowUp' as const, color: '#10b981' }
+
+  it('lists cross events oldest first with the backend day numbering', () => {
+    const events = computeCrossEvents([9, 12, 9, 12], [10, 10, 10, 10])
+    expect(events).toEqual([
+      { index: 1, kind: 'golden', days: 3 },
+      { index: 2, kind: 'death', days: 2 },
+      { index: 3, kind: 'golden', days: 1 },
+    ])
+    // 标记位置与徽标天数是同一根 K 线：index === 总根数 - days
+    for (const event of events) {
+      expect(dates.length - event.days).toBe(event.index)
+    }
+    expect(computeCrossEvents([9], [10])).toEqual([])
+  })
+
+  it('marks every cross but only labels the latest one', () => {
+    const markers = buildCrossMarkers(dates, [9, 12, 9, 12], [10, 10, 10, 10], texts, colors)
+    expect(markers.map(m => m.date)).toEqual(['2026-12-02', '2026-12-03', '2026-12-04'])
+    // 历史交叉退化成空心圆点，避免 110px 高的副图被文字塞满
+    expect(markers.slice(0, 2).every(m => m.shape === 'circle' && m.text === '')).toBe(true)
+    expect(markers[2]).toMatchObject({ shape: 'arrowUp', position: 'belowBar', text: '金叉', color: colors.up })
+  })
+
+  it('points death crosses down from above the bar', () => {
+    const markers = buildCrossMarkers(dates.slice(0, 2), [12, 9], [10, 10], texts, colors)
+    expect(markers).toHaveLength(1)
+    expect(markers[0]).toMatchObject({ date: '2026-12-02', shape: 'arrowDown', position: 'aboveBar', text: '死叉' })
+  })
+
+  it('marks a threshold only on the bar that actually crosses it', () => {
+    // 72→75 仍在 70 上方、68 没跌到 30，只有 60→72 那一根算穿越
+    const markers = buildThresholdMarkers(dates, [60, 72, 75, 68], 70, 30, rsiUpper, rsiLower)
+    expect(markers).toHaveLength(1)
+    expect(markers[0]).toMatchObject({ date: '2026-12-02', text: '上穿70', position: 'aboveBar' })
+  })
+
+  it('supports per-bar thresholds so BOLL bands can be marked', () => {
+    const markers = buildThresholdMarkers(
+      dates,
+      [10, 12, 11, 8],
+      [11, 11, 11, 11],
+      [9, 9, 9, 9],
+      rsiUpper,
+      rsiLower,
+    )
+    expect(markers.map(m => m.date)).toEqual(['2026-12-02', '2026-12-04'])
+    expect(markers.map(m => m.position)).toEqual(['aboveBar', 'belowBar'])
   })
 })

@@ -58,6 +58,10 @@ const RSI_COLOR = 'rgba(234, 88, 12, 0.9)'
 const KDJ_COLORS = { k: 'rgba(99, 102, 241, 0.9)', d: 'rgba(245, 158, 11, 0.9)', j: 'rgba(14, 165, 233, 0.9)' }
 const BOLL_COLORS = { upper: 'rgba(239, 68, 68, 0.9)', mid: 'rgba(168, 85, 247, 0.9)', lower: 'rgba(16, 185, 129, 0.9)', close: 'rgba(234, 179, 8, 0.95)' }
 
+// 右侧留白：交叉标记的文字挂在最后一根 K 线上时会被价格轴压掉，
+// 主图和四个副图用同一个值，缩放同步后各面板的横坐标才对得齐。
+const CHART_RIGHT_OFFSET = 4
+
 function parseBusinessDay(dateStr: string): BusinessDay | null {
   const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (!m) return null
@@ -209,13 +213,22 @@ export function classifyBollPosition(
 const MACD_CROSS_WINDOW = 2
 const KDJ_CROSS_WINDOW = 1
 
-export function detectCrossWithinWindow(
+export type CrossEvent = { index: number; kind: 'golden' | 'death'; days: number }
+
+/**
+ * 列出两条序列的全部交叉点，按时间从旧到新排列。
+ *
+ * 交叉日取"穿越后的第一根"（a[i] 未穿越、a[i+1] 已穿越），与后端
+ * `_detect_cross_within_window` 完全一致；days 同样以交叉当日为 1。
+ * 标签的天数与图上的标记都从这里取，避免两处各算一遍又对不上。
+ */
+export function computeCrossEvents(
   aValues: Array<number | null>,
   bValues: Array<number | null>,
-  window: number,
-): { key: 'goldenCross' | 'deathCross' | null; days: number | null } {
-  if (aValues.length < 2 || bValues.length < 2) return { key: null, days: null }
-  for (let i = aValues.length - 2; i >= 0; i--) {
+): CrossEvent[] {
+  const n = Math.min(aValues.length, bValues.length)
+  const events: CrossEvent[] = []
+  for (let i = 0; i < n - 1; i++) {
     const a0 = aValues[i]
     const b0 = bValues[i]
     const a1 = aValues[i + 1]
@@ -224,24 +237,40 @@ export function detectCrossWithinWindow(
     const golden = a0 <= b0 && a1 > b1
     const death = a0 >= b0 && a1 < b1
     if (!golden && !death) continue
-    const days = aValues.length - 1 - i
-    const inWindow = days - 1 <= window
-    return { key: inWindow ? (golden ? 'goldenCross' : 'deathCross') : null, days }
+    events.push({ index: i + 1, kind: golden ? 'golden' : 'death', days: n - 1 - i })
   }
-  return { key: null, days: null }
+  return events
 }
+
+export function detectCrossWithinWindow(
+  aValues: Array<number | null>,
+  bValues: Array<number | null>,
+  window: number,
+): { key: 'goldenCross' | 'deathCross' | null; days: number | null } {
+  const events = computeCrossEvents(aValues, bValues)
+  const latest = events[events.length - 1]
+  if (!latest) return { key: null, days: null }
+  const inWindow = latest.days - 1 <= window
+  return {
+    key: inWindow ? (latest.kind === 'golden' ? 'goldenCross' : 'deathCross') : null,
+    days: latest.days,
+  }
+}
+
+/** 状态徽标文案 + 交叉距今交易日数（非交叉状态时 days 为 null，不显示括号） */
+export type CrossStatus = { key: string; days: number | null }
 
 export function interpretMacdStatus(
   difValues: Array<number | null>,
   deaValues: Array<number | null>,
-): string | null {
+): CrossStatus | null {
   const dif = difValues[difValues.length - 1]
   const dea = deaValues[deaValues.length - 1]
   if (dif == null || dea == null) return null
-  const { key } = detectCrossWithinWindow(difValues, deaValues, MACD_CROSS_WINDOW)
-  if (key) return key
-  if (dif > dea) return 'difAboveDea'
-  if (dif < dea) return 'difBelowDea'
+  const { key, days } = detectCrossWithinWindow(difValues, deaValues, MACD_CROSS_WINDOW)
+  if (key) return { key, days }
+  if (dif > dea) return { key: 'difAboveDea', days: null }
+  if (dif < dea) return { key: 'difBelowDea', days: null }
   return null
 }
 
@@ -259,12 +288,12 @@ export function interpretKdjStatus(
   kValues: Array<number | null>,
   dValues: Array<number | null>,
   jValues: Array<number | null>,
-): { key: string; extra: string | null } | null {
+): { key: string; extra: string | null; days: number | null } | null {
   const k = kValues[kValues.length - 1]
   const d = dValues[dValues.length - 1]
   const j = jValues[jValues.length - 1]
   if (k == null || d == null) return null
-  const { key } = detectCrossWithinWindow(kValues, dValues, KDJ_CROSS_WINDOW)
+  const { key, days } = detectCrossWithinWindow(kValues, dValues, KDJ_CROSS_WINDOW)
   const state = key === 'goldenCross'
     ? 'kdjGolden'
     : key === 'deathCross'
@@ -272,7 +301,7 @@ export function interpretKdjStatus(
       : k > d ? 'kdjAbove' : 'kdjBelow'
   // 后端 kdj_status 只在 J>100 / J<0 时追加超买/超卖，这里保持同一阈值
   const extra = j == null ? null : j > 100 ? 'overbought' : j < 0 ? 'oversold' : null
-  return { key: state, extra }
+  return { key: state, extra, days: key ? days : null }
 }
 
 export function interpretBollStatus(
@@ -327,6 +356,111 @@ export function interpretKdjSpread(
   return null
 }
 
+export type KlineMarker = {
+  date: string
+  time: BusinessDay
+  position: 'aboveBar' | 'belowBar'
+  color: string
+  shape: 'arrowUp' | 'arrowDown' | 'circle'
+  text: string
+}
+
+export type MarkerStyle = {
+  text: string
+  position: 'aboveBar' | 'belowBar'
+  shape: 'arrowUp' | 'arrowDown' | 'circle'
+  color: string
+}
+
+// 副图高度只有 110~180px，每个交叉都挂文字会互相压住，
+// 所以只给最近 labeled 个事件箭头+文字，更早的退化成空心圆点。
+const DEFAULT_LABELED = 1
+
+function toMarker(date: string | undefined, style: MarkerStyle): KlineMarker | null {
+  const time = date ? parseBusinessDay(date) : null
+  if (!date || !time) return null
+  return { date, time, ...style }
+}
+
+/** 两条线交叉的标记（MACD 的 DIF×DEA、KDJ 的 K×D） */
+export function buildCrossMarkers(
+  dates: string[],
+  aValues: Array<number | null>,
+  bValues: Array<number | null>,
+  texts: { golden: string; death: string },
+  colors: { up: string; down: string },
+  labeled = DEFAULT_LABELED,
+): KlineMarker[] {
+  const events = computeCrossEvents(aValues, bValues)
+  const labelFrom = events.length - labeled
+  const out: KlineMarker[] = []
+  events.forEach((event, i) => {
+    const golden = event.kind === 'golden'
+    const color = golden ? colors.up : colors.down
+    const recent = i >= labelFrom
+    const marker = toMarker(dates[event.index], {
+      text: recent ? (golden ? texts.golden : texts.death) : '',
+      position: golden ? 'belowBar' : 'aboveBar',
+      shape: recent ? (golden ? 'arrowUp' : 'arrowDown') : 'circle',
+      color,
+    })
+    if (marker) out.push(marker)
+  })
+  return out
+}
+
+/**
+ * 单值穿越阈值线的标记（RSI 穿 70/30、收盘价穿 BOLL 上下轨）。
+ * 阈值可以是常数，也可以逐根变化（BOLL 的轨道就是动态的）。
+ */
+export function buildThresholdMarkers(
+  dates: string[],
+  values: Array<number | null>,
+  upper: number | Array<number | null>,
+  lower: number | Array<number | null>,
+  upperStyle: MarkerStyle,
+  lowerStyle: MarkerStyle,
+  labeled = DEFAULT_LABELED,
+): KlineMarker[] {
+  const at = (source: number | Array<number | null>, i: number) =>
+    typeof source === 'number' ? source : source[i] ?? null
+  const hits: Array<{ index: number; style: MarkerStyle }> = []
+  for (let i = 1; i < values.length; i++) {
+    const prev = values[i - 1]
+    const cur = values[i]
+    if (prev == null || cur == null) continue
+    const prevUpper = at(upper, i - 1)
+    const curUpper = at(upper, i)
+    const prevLower = at(lower, i - 1)
+    const curLower = at(lower, i)
+    if (prevUpper != null && curUpper != null && prev <= prevUpper && cur > curUpper) {
+      hits.push({ index: i, style: upperStyle })
+    } else if (prevLower != null && curLower != null && prev >= prevLower && cur < curLower) {
+      hits.push({ index: i, style: lowerStyle })
+    }
+  }
+  const labelFrom = hits.length - labeled
+  const out: KlineMarker[] = []
+  hits.forEach((hit, i) => {
+    const style = i >= labelFrom ? hit.style : { ...hit.style, text: '', shape: 'circle' as const }
+    const marker = toMarker(dates[hit.index], style)
+    if (marker) out.push(marker)
+  })
+  return out
+}
+
+/** lightweight-charts v5 移除了 series.setMarkers，改用 createSeriesMarkers；两种都兼容 */
+function applyMarkers(LW: any, series: any, markers: KlineMarker[]) {
+  if (!markers.length) return
+  if (typeof series?.setMarkers === 'function') {
+    series.setMarkers(markers as any)
+    return
+  }
+  if (typeof LW?.createSeriesMarkers === 'function') {
+    LW.createSeriesMarkers(series, markers as any)
+  }
+}
+
 export function interpretBollTrend(
   midValues: Array<number | null>,
   close: number | null | undefined,
@@ -339,7 +473,7 @@ export function interpretBollTrend(
   return null
 }
 
-type GroupStatus = { key: string; extra?: string | null; sign?: number }
+type GroupStatus = { key: string; extra?: string | null; sign?: number; days?: number | null }
 
 const BULLISH_GROUP_STATUSES = new Set([
   'goldenCross', 'difAboveDea', 'oversold', 'strong', 'kdjGolden', 'kdjAbove',
@@ -453,6 +587,17 @@ export default function InteractiveKline(props: {
   const tr = (key: string, options?: Record<string, unknown>) =>
     (t as unknown as (key: string, options?: Record<string, unknown>) => string)(`interactiveKline.${key}`, options)
   const english = (i18n.resolvedLanguage || i18n.language).toLowerCase().startsWith('en')
+  // 图上标记的文案随语言切换；用 memo 固定引用，避免语言无关的重渲染把图表 effect 打重建
+  const markerTexts = useMemo(() => ({
+    golden: tr('markers.golden'),
+    death: tr('markers.death'),
+    rsiHot: tr('markers.rsiHot'),
+    rsiWeak: tr('markers.rsiWeak'),
+    bollBreakout: tr('markers.bollBreakout'),
+    bollBreakdown: tr('markers.bollBreakdown'),
+    // tr 每次渲染都是新函数，这里只依赖语言
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [english])
   const [lwReady, setLwReady] = useState(!!getLW())
   const [libError, setLibError] = useState(false)
   const [intervalState, setIntervalValue] = useState<KlineInterval>(props.interval || props.initialInterval || '1d')
@@ -631,24 +776,32 @@ export default function InteractiveKline(props: {
     const mid = series.boll.mid[i]
     const width = upper != null && lower != null && mid ? ((upper - lower) / mid) * 100 : null
     const bollKey = interpretBollStatus(close, upper, lower, width)
+    const macdStatus = interpretMacdStatus(series.macd.macd, series.macd.signal)
     return {
       macd: {
-        key: interpretMacdStatus(series.macd.macd, series.macd.signal) || 'neutral',
+        key: macdStatus?.key || 'neutral',
         extra: interpretMacdHistReversal(histTrail) || interpretMacdHistTrend(histTrail),
+        // 括号里的数字＝交叉距今几根 K 线，和副图标记上的箭头是同一天
+        days: macdStatus?.days ?? null,
       },
       rsi: { key: interpretRsiStatus(series.rsi6[i]) || 'neutral' },
       kdj: kdjStatus ? {
         key: kdjStatus.key,
         // 后端把开口变化单列；没有超买超卖时补上，避免信息丢失
         extra: kdjStatus.extra ?? (kdjSpread ? kdjSpread.key : null),
+        days: kdjStatus.days,
       } : null,
       boll: bollKey ? { key: bollKey, extra: interpretBollTrend(series.ma20, close) } : null,
     }
   }, [series])
 
   const renderGroupStatus = (status: GroupStatus | null) => status ? (
-    <span className={marketSignTextClass(groupStatusSign(status))}>
+    <span
+      className={marketSignTextClass(groupStatusSign(status))}
+      title={status.days != null ? tr('statuses.crossDaysHint', { days: status.days }) : undefined}
+    >
       {tr(`statuses.${status.key}`)}
+      {status.days != null ? `(${status.days})` : ''}
       {status.extra ? ` · ${tr(`statuses.${status.extra}`)}` : ''}
     </span>
   ) : undefined
@@ -678,7 +831,7 @@ export default function InteractiveKline(props: {
     const defaultSpacing = interval === '1d' ? 8.5 : interval === '1w' ? 10 : 10
     const chart = LW.createChart(container, {
       width: container.clientWidth,
-      height: 380,
+      height: 368,
       layout: {
         background: { color: `hsl(${bg})` },
         textColor: `hsl(${fg} / 0.85)`,
@@ -687,7 +840,7 @@ export default function InteractiveKline(props: {
       timeScale: {
         borderVisible: false,
         fixRightEdge: true,
-        rightOffset: 1,
+        rightOffset: CHART_RIGHT_OFFSET,
         barSpacing: defaultSpacing,
         minBarSpacing: 1,
         lockVisibleTimeRangeOnResize: true,
@@ -754,7 +907,7 @@ export default function InteractiveKline(props: {
         // 与 RSI/KDJ 统一留白比例；此前 MACD 未设 scaleMargins，柱体直接顶到上下边框，
         // 视觉上比同高度的其它副图更挤。
         rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.15, bottom: 0.1 } },
-        timeScale: { borderVisible: false, visible: false },
+        timeScale: { borderVisible: false, visible: false, rightOffset: CHART_RIGHT_OFFSET },
         grid: {
           vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
           horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
@@ -794,6 +947,14 @@ export default function InteractiveKline(props: {
       macdLine.setData(macdLineData as any)
       sigLine.setData(sigLineData as any)
       hist.setData(histData as any)
+      // 交叉点标记：徽标里的"(N)"说的就是这根 K 线，解决"标签说金叉、图上找不到"
+      applyMarkers(LW, macdLine, buildCrossMarkers(
+        series.klines.map(k => k.date),
+        series.macd.macd,
+        series.macd.signal,
+        { golden: markerTexts.golden, death: markerTexts.death },
+        { up: palette.up.bright, down: palette.down.bright },
+      ))
     }
 
     // RSI chart
@@ -806,7 +967,7 @@ export default function InteractiveKline(props: {
           textColor: `hsl(${fg} / 0.75)`,
         },
         rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.15, bottom: 0.1 } },
-        timeScale: { borderVisible: false, visible: false },
+        timeScale: { borderVisible: false, visible: false, rightOffset: CHART_RIGHT_OFFSET },
         grid: {
           vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
           horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
@@ -822,6 +983,15 @@ export default function InteractiveKline(props: {
       rsiLine.setData(rsiData as any)
       rsiLine.createPriceLine?.({ price: 70, color: 'rgba(239,68,68,0.45)', lineWidth: 1, lineStyle: 2, title: '70' })
       rsiLine.createPriceLine?.({ price: 30, color: 'rgba(16,185,129,0.45)', lineWidth: 1, lineStyle: 2, title: '30' })
+      // RSI 没有两条线交叉，能标的只有穿越 70/30 这两条参考线的位置
+      applyMarkers(LW, rsiLine, buildThresholdMarkers(
+        series.klines.map(k => k.date),
+        series.rsi6,
+        70,
+        30,
+        { text: markerTexts.rsiHot, position: 'aboveBar', shape: 'arrowDown', color: palette.up.bright },
+        { text: markerTexts.rsiWeak, position: 'belowBar', shape: 'arrowUp', color: palette.down.bright },
+      ))
     }
 
     // KDJ chart
@@ -834,7 +1004,7 @@ export default function InteractiveKline(props: {
           textColor: `hsl(${fg} / 0.75)`,
         },
         rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.15, bottom: 0.1 } },
-        timeScale: { borderVisible: false, visible: false },
+        timeScale: { borderVisible: false, visible: false, rightOffset: CHART_RIGHT_OFFSET },
         grid: {
           vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
           horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
@@ -855,6 +1025,13 @@ export default function InteractiveKline(props: {
       jLine.setData(mapKdj(series.kdj.j) as any)
       kLine.createPriceLine?.({ price: 80, color: 'rgba(239,68,68,0.45)', lineWidth: 1, lineStyle: 2, title: '80' })
       kLine.createPriceLine?.({ price: 20, color: 'rgba(16,185,129,0.45)', lineWidth: 1, lineStyle: 2, title: '20' })
+      applyMarkers(LW, kLine, buildCrossMarkers(
+        series.klines.map(k => k.date),
+        series.kdj.k,
+        series.kdj.d,
+        { golden: markerTexts.golden, death: markerTexts.death },
+        { up: palette.up.bright, down: palette.down.bright },
+      ))
     }
 
     // BOLL chart: 中轨 20 日均线，上下轨为 ±2 倍标准差
@@ -867,7 +1044,7 @@ export default function InteractiveKline(props: {
           textColor: `hsl(${fg} / 0.75)`,
         },
         rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 } },
-        timeScale: { borderVisible: false, visible: false },
+        timeScale: { borderVisible: false, visible: false, rightOffset: CHART_RIGHT_OFFSET },
         grid: {
           vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
           horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
@@ -892,22 +1069,16 @@ export default function InteractiveKline(props: {
       closeLine.setData(
         series.klines.map(k => ({ time: parseBusinessDay(k.date) as BusinessDay, value: k.close })),
       )
-      const markers = series.klines
-        .map((k, i) => {
-          const upper = series.boll.upper[i]
-          const lower = series.boll.lower[i]
-          const position = classifyBollPosition(k.close, upper, lower)
-          const time = parseBusinessDay(k.date) as BusinessDay
-          if (position === 'breakout') {
-            return { time, position: 'aboveBar', color: BOLL_COLORS.upper, shape: 'arrowUp', text: '↑' }
-          }
-          if (position === 'breakdown') {
-            return { time, position: 'belowBar', color: BOLL_COLORS.lower, shape: 'arrowDown', text: '↓' }
-          }
-          return null
-        })
-        .filter(Boolean)
-      closeLine.setMarkers?.(markers as any)
+      // 只在"穿进/穿出轨道"的那一根打标记：原来是每根落在轨道外的 K 线都画箭头，
+      // 连续突破时会连成一串，反而看不出哪一根才是交叉点
+      applyMarkers(LW, closeLine, buildThresholdMarkers(
+        series.klines.map(k => k.date),
+        series.klines.map(k => k.close),
+        series.boll.upper,
+        series.boll.lower,
+        { text: markerTexts.bollBreakout, position: 'aboveBar', shape: 'arrowDown', color: BOLL_COLORS.upper },
+        { text: markerTexts.bollBreakdown, position: 'belowBar', shape: 'arrowUp', color: BOLL_COLORS.lower },
+      ))
     }
 
     const sync = (range: any) => {
@@ -1035,7 +1206,7 @@ export default function InteractiveKline(props: {
         // ignore
       }
     }
-  }, [series, lwReady, showRsi, showKdj, showBoll, indexByDate, interval, palette])
+  }, [series, lwReady, showRsi, showKdj, showBoll, indexByDate, interval, palette, markerTexts])
 
   return (
     <div className={props.hideToolbar ? '' : 'card p-4 md:p-5'}>
@@ -1115,11 +1286,11 @@ export default function InteractiveKline(props: {
       ) : null}
       <div className="relative">
         {showSkeleton ? (
-          <div className="w-full h-[380px] rounded-xl overflow-hidden border border-border/50 p-3 animate-pulse">
+          <div className="w-full h-[368px] rounded-xl overflow-hidden border border-border/50 p-3 animate-pulse">
             <div className="h-full w-full rounded-lg bg-accent/20" />
           </div>
         ) : (
-          <div ref={containerRef} className="w-full h-[380px] rounded-xl overflow-hidden border border-border/50" />
+          <div ref={containerRef} className="w-full h-[368px] rounded-xl overflow-hidden border border-border/50" />
         )}
         {hoverTip.visible && hoverTip.row ? (
           <div
