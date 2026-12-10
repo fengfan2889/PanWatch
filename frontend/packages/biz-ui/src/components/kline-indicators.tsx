@@ -92,7 +92,7 @@ export function KlineIndicators({ summary: s }: KlineIndicatorsProps) {
           <HoverPopover
             title={tr('indicators.boll.title')}
             content={<div>{tr('indicators.boll.description')}</div>}
-            trigger={<TechnicalBadge label={`BOLL ${status(s.boll_status)}`} tone={s.boll_status.includes('突破上轨') ? 'bullish' : s.boll_status.includes('跌破下轨') ? 'bearish' : 'neutral'} help />}
+            trigger={<TechnicalBadge label={`BOLL ${status(s.boll_status)}`} tone={s.boll_status.includes('突破上轨') ? 'bearish' : s.boll_status.includes('跌破下轨') ? 'bullish' : 'neutral'} help />}
           />
         )}
         {s.kline_pattern && (

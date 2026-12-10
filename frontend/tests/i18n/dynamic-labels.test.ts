@@ -108,13 +108,22 @@ describe('dynamic interface labels', () => {
     expect(buildKlineSuggestion({ boll_trend: '上行趋势' }, false, tr).score).toBe(1)
     expect(buildKlineSuggestion({ boll_trend: '下行趋势' }, false, tr).score).toBe(-1)
 
+    // 2σ 外按均值回归计分：突破上轨过热 -1、跌破下轨超卖 +1，且压过趋势分
     const breakout = buildKlineSuggestion(
       { boll_status: '突破上轨', boll_trend: '下行趋势' },
       false,
       tr,
     )
-    expect(breakout.score).toBe(1)
-    expect(breakout.evidence.some(item => item.text.includes('upper Bollinger'))).toBe(true)
+    expect(breakout.score).toBe(-1)
+    expect(breakout.evidence.some(item => item.text.includes('upper band'))).toBe(true)
+
+    const breakdown = buildKlineSuggestion(
+      { boll_status: '跌破下轨', boll_trend: '上行趋势' },
+      false,
+      tr,
+    )
+    expect(breakdown.score).toBe(1)
+    expect(breakdown.evidence.some(item => item.text.includes('lower band'))).toBe(true)
   })
 
   it('localizes known Agent catalog fields while preserving custom Agents', () => {

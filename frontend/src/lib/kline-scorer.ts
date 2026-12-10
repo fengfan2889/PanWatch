@@ -75,7 +75,7 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     addItem('rsiNeutral')
   }
 
-  // KDJ：真实穿越后的两日内才算金叉/死叉，否则再看开口变化，避免陈旧交叉重复计分
+  // KDJ：只有交叉当日与次日才算金叉/死叉（后端窗口 1 日），否则再看开口变化，避免陈旧交叉重复计分
   if (s.kdj_cross === '金叉') {
     addItem('kdjGolden', 1, 'kdjGolden')
   } else if (s.kdj_cross === '死叉') {
@@ -89,11 +89,13 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     }
   }
 
-  // BOLL：突破/跌破优先；通道内再按中轨趋势计分，避免重复
+  // BOLL：突破/跌破优先，通道内再按中轨趋势计分，避免重复。
+  // 方向用均值回归语义：2σ 外属于超买/超卖，与 RSI、支撑压力同向；
+  // 若按趋势跟随（突破上轨 +1），会与"接近压力 -1"在 80%+ 的突破日互相抵消。
   if (s.boll_status?.includes('突破上轨')) {
-    addItem('bollUpper', 1, 'bollUpper')
+    addItem('bollUpper', -1, 'bollUpper')
   } else if (s.boll_status?.includes('跌破下轨')) {
-    addItem('bollLower', -1, 'bollLower')
+    addItem('bollLower', 1, 'bollLower')
   } else if (s.boll_trend === '上行趋势') {
     addItem('bollUpTrend', 1)
   } else if (s.boll_trend === '下行趋势') {
