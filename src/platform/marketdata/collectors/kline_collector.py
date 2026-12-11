@@ -393,10 +393,11 @@ def _kdj_spread_reversal(
 
 
 def _boll_trend(closes: list[float], period: int = 20, lookback: int = 3) -> str | None:
-    """按中轨斜率与收盘价位置判断布林带趋势。
+    """按中轨斜率与收盘价的反向位置判断布林带趋势。
 
-    中轨斜率提供增量信息；仅用收盘价在 20 日线上/下会与均线排列评分重复。
-    两者方向一致时才给出趋势标签。
+    中轨斜率提供趋势信息，收盘价相对中轨的位置提供均值回归信息。
+    上行趋势但价格仍在中轨下方视为回踩，下行趋势但价格仍在中轨上方视为反弹，
+    两者组合才给出趋势标签，避免与均线排列评分同向重复。
 
     Args:
         closes (list[float]): 收盘价序列，按时间从旧到新排列。
@@ -413,9 +414,9 @@ def _boll_trend(closes: list[float], period: int = 20, lookback: int = 3) -> str
         for i in range(period - 1, len(closes))
     ]
     trail = mids[-lookback:]
-    if all(b > a for a, b in zip(trail, trail[1:])) and closes[-1] >= mids[-1]:
+    if all(b > a for a, b in zip(trail, trail[1:])) and closes[-1] < mids[-1]:
         return "上行趋势"
-    if all(b < a for a, b in zip(trail, trail[1:])) and closes[-1] <= mids[-1]:
+    if all(b < a for a, b in zip(trail, trail[1:])) and closes[-1] > mids[-1]:
         return "下行趋势"
     return None
 

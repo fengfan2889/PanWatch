@@ -52,13 +52,17 @@ def test_kdj_spread_reversal_ignores_equal_and_weak_gaps() -> None:
     assert _kdj_spread_reversal([52.0, 54.0, 60.0, 57.0], d[:4]) is None
 
 
-def test_boll_trend_uses_middle_band_slope_and_close_position() -> None:
-    """中轨方向与收盘价位置一致时才认定趋势。"""
+def test_boll_trend_uses_middle_band_slope_with_inverse_close_position() -> None:
+    """中轨方向向上但价格回踩中轨下方才给上行趋势，反之亦然。"""
     rising = [float(i) for i in range(1, 26)]
     falling = [float(i) for i in range(25, 0, -1)]
-    assert _boll_trend(rising) == "上行趋势"
-    assert _boll_trend(falling) == "下行趋势"
-    assert _boll_trend(rising[:10]) is None
+    rising_pullback = [float(i) for i in range(1, 25)] + [14.0]
+    falling_rebound = [float(i) for i in range(24, 0, -1)] + [12.0]
+    assert _boll_trend(rising_pullback) == "上行趋势"
+    assert _boll_trend(falling_rebound) == "下行趋势"
+    assert _boll_trend(rising) is None
+    assert _boll_trend(falling) is None
+    assert _boll_trend(rising_pullback[:10]) is None
 
 
 def test_summary_exposes_kdj_spread_and_boll_trend(

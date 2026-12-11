@@ -111,11 +111,12 @@ describe('indicator group status', () => {
     expect(interpretKdjSpreadReversal([52, 54, 60, 57], d.slice(0, 4))).toBeNull()
   })
 
-  it('defines BOLL trend only when middle band slope and price agree', () => {
-    expect(interpretBollTrend([10, 11, 12], 12)).toBe('bollUpTrend')
-    expect(interpretBollTrend([12, 11, 10], 10)).toBe('bollDownTrend')
-    expect(interpretBollTrend([12, 11, 10], 12)).toBeNull()
-    expect(interpretBollTrend([10, 11], 12)).toBeNull()
+  it('defines BOLL trend when middle band slope and price position are inverse', () => {
+    expect(interpretBollTrend([10, 11, 12], 11)).toBe('bollUpTrend')
+    expect(interpretBollTrend([12, 11, 10], 11)).toBe('bollDownTrend')
+    expect(interpretBollTrend([10, 11, 12], 12)).toBeNull()
+    expect(interpretBollTrend([12, 11, 10], 10)).toBeNull()
+    expect(interpretBollTrend([10, 11], 11)).toBeNull()
   })
 })
 

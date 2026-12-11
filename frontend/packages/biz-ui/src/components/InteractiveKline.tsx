@@ -487,8 +487,9 @@ export function interpretBollTrend(
   const trail = midValues.slice(-3)
   if (close == null || trail.length < 3 || trail.some(v => v == null)) return null
   const nums = trail as number[]
-  if (nums[1] > nums[0] && nums[2] > nums[1] && close >= nums[2]) return 'bollUpTrend'
-  if (nums[1] < nums[0] && nums[2] < nums[1] && close <= nums[2]) return 'bollDownTrend'
+  // 与后端同口径：中轨方向向上但价格回踩到中轨下方才给 +1，向下但价格反弹到中轨上方才给 -1
+  if (nums[1] > nums[0] && nums[2] > nums[1] && close < nums[2]) return 'bollUpTrend'
+  if (nums[1] < nums[0] && nums[2] < nums[1] && close > nums[2]) return 'bollDownTrend'
   return null
 }
 
