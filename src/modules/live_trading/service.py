@@ -225,16 +225,6 @@ class LiveTradingService:
     def get_trade(self, trade_id: int) -> LiveTradingTrade | None:
         return self.db.query(LiveTradingTrade).filter(LiveTradingTrade.id == trade_id).first()
 
-    def delete_trade(self, trade_id: int) -> bool:
-        t = self.get_trade(trade_id)
-        if not t:
-            return False
-        self.db.delete(t)
-        self.db.flush()
-        if t.account_id:
-            self.recompute_account_stats(t.account_id)
-        return True
-
     def create_trade(self, **kwargs: Any) -> LiveTradingTrade:
         t = LiveTradingTrade(**kwargs)
         self.db.add(t)

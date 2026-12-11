@@ -298,16 +298,6 @@ def list_trades(
     }
 
 
-@router.delete("/trades/{trade_id}")
-def delete_trade(trade_id: int, db: Session = Depends(get_db)):
-    svc = LiveTradingService(db)
-    ok = svc.delete_trade(trade_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="交易不存在")
-    db.commit()
-    return {"ok": True}
-
-
 # ---------- Import ----------
 
 @router.post("/import/dry-run")
@@ -371,21 +361,31 @@ def recalculate(
 def list_transactions(
     account_id: int | None = None,
     symbol: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
     db: Session = Depends(get_db),
 ):
-    """原始成交流水（逐笔买入/卖出），按时间升序"""
+    """原始成交流水（逐笔买入/卖出），按时间升序，支持股票过滤与分页"""
+    # 上限要能容纳前端「交易档案」的全量统计请求（limit=100000），
+    # 否则平仓次数会只统计前 200 条流水。明细 Tab 自身用默认 20 条分页。
+    limit = max(1, min(limit, 100000))
+    offset = max(0, offset)
     q = db.query(LiveTradingTransaction)
     if account_id:
         q = q.filter(LiveTradingTransaction.account_id == account_id)
     if symbol:
         q = q.filter(LiveTradingTransaction.stock_symbol == symbol)
-    # 同日多笔必须按入库顺序，和 rebuild() 的配对顺序保持一致
+    total = q.count()
+    # 明细按时间倒序展示（最近的在前）；用 id 做并列键保证同日多笔顺序稳定。
+    # 注意这只影响展示分页，rebuild() 内部仍按 ASC 配对，不受此排序影响。
     items = q.order_by(
-        LiveTradingTransaction.trade_date.asc(),
-        LiveTradingTransaction.id.asc(),
-    ).all()
+        LiveTradingTransaction.trade_date.desc(),
+        LiveTradingTransaction.id.desc(),
+    ).offset(offset).limit(limit).all()
     return {
-        "total": len(items),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
         "transactions": [
             {
                 "id": t.id,
@@ -407,6 +407,61 @@ def list_transactions(
             for t in items
         ],
     }
+
+
+@router.delete("/transactions/{transaction_id}")
+def delete_transaction(transaction_id: int, db: Session = Depends(get_db)):
+    """删除一条原始流水，并只重算该流水所属股票（与记一笔一致）。"""
+    tx = db.get(LiveTradingTransaction, transaction_id)
+    if tx is None:
+        raise HTTPException(status_code=404, detail="流水不存在")
+    account_id, symbol = tx.account_id, tx.stock_symbol
+    try:
+        db.delete(tx)
+        db.flush()
+        # 只重算这一只股票，与「记一笔」同一口径。
+        # 删掉该股票最后一笔时 rebuild 默认会因“无流水”报错，这里显式放行；
+        # 仍只清空这一只股票的结果，绝不回退到全量重算。
+        account = db.get(LiveTradingAccount, account_id)
+        importer = TradeImporter(db, account_id)
+        result = importer.rebuild(
+            method=(account.cost_method if account else None) or "fifo",
+            symbol=symbol,
+            allow_empty_symbol=True,
+        )
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"ok": True, "rebuild": result}
+
+
+@router.post("/transactions/{transaction_id}/flip-direction")
+def flip_transaction_direction(transaction_id: int, db: Session = Depends(get_db)):
+    """买入 ↔ 卖出互转，金额/数量/价格/费用不变，随后只重算该股票。"""
+    tx = db.get(LiveTradingTransaction, transaction_id)
+    if tx is None:
+        raise HTTPException(status_code=404, detail="流水不存在")
+    account_id, symbol = tx.account_id, tx.stock_symbol
+    try:
+        tx.direction = "sell" if tx.direction == "buy" else "buy"
+        db.flush()
+        # 只重算这一只股票，与「记一笔」同一口径；流水仍在，无需 allow_empty_symbol
+        account = db.get(LiveTradingAccount, account_id)
+        importer = TradeImporter(db, account_id)
+        result = importer.rebuild(
+            method=(account.cost_method if account else None) or "fifo",
+            symbol=symbol,
+        )
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"ok": True, "rebuild": result}
 
 
 @router.post("/transactions/manual")

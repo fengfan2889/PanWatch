@@ -1,6 +1,114 @@
 {
   "releases": [
     {
+      "version": "0.1.17-20261211165451",
+      "released_at": "2026-12-11T16:54:51+08:00",
+      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.16-20261211164454",
+      "released_at": "2026-12-11T16:44:54+08:00",
+      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.15-20261211163337",
+      "released_at": "2026-12-11T16:33:37+08:00",
+      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.14-20261211161848",
+      "released_at": "2026-12-11T16:18:48+08:00",
+      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.13-20261211154833",
+      "released_at": "2026-12-11T15:48:33+08:00",
+      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
+      "title": "",
+      "items": [
+        {
+          "module": "release",
+          "kind": "chore",
+          "text": "发布 0.1.12"
+        },
+        {
+          "module": "stocks",
+          "kind": "fix",
+          "text": "仅点叉号联动关闭K线面板并修复一次点击切换入口"
+        }
+      ]
+    },
+    {
+      "version": "0.1.12-20261211143854",
+      "released_at": "2026-12-11T14:38:54+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.11-20261211120110",
+      "released_at": "2026-12-11T12:01:10+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.10-20261211115939",
+      "released_at": "2026-12-11T11:59:39+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.9-20261211115009",
+      "released_at": "2026-12-11T11:50:09+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.8-20261211114823",
+      "released_at": "2026-12-11T11:48:23+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.7-20261211113259",
+      "released_at": "2026-12-11T11:32:59+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.6-20261211112825",
+      "released_at": "2026-12-11T11:28:25+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": []
+    },
+    {
+      "version": "0.1.5-20261211111915",
+      "released_at": "2026-12-11T11:19:15+08:00",
+      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
+      "title": "",
+      "items": [
+        {
+          "module": "scoring",
+          "kind": "refactor",
+          "text": "MACD/KDJ 评分组互斥并发布 0.1.4"
+        }
+      ]
+    },
+    {
       "version": "0.1.4-20261211110251",
       "released_at": "2026-12-11T11:02:51+08:00",
       "commit": "c4577b20cc9f902625aac9d53adbd10294a64de1",

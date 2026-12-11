@@ -486,12 +486,19 @@ class TradeImporter:
         self.db.flush()
         return added
 
-    def rebuild(self, method: str | None = None, symbol: str | None = None) -> dict:
+    def rebuild(
+        self,
+        method: str | None = None,
+        symbol: str | None = None,
+        allow_empty_symbol: bool = False,
+    ) -> dict:
         """
         用原始流水重算已平仓交易和当前持仓。
 
         method: fifo / lifo，不传则用账户当前设置。
         symbol: 只重算这一只股票；不传则重算整个账户。
+        allow_empty_symbol: 单票重算时允许该股票没有流水（删除最后一笔的场景）。
+            默认 False 保持原有防护：代码打错时不把已有持仓重算没了。
 
         配对本身就是按 (symbol, market) 分组独立进行的，所以单票重算与
         全量重算对同一只股票的结果完全一致，区别只是范围和耗时。
@@ -514,8 +521,10 @@ class TradeImporter:
             LiveTradingTransaction.account_id == self.account_id)
 
         if symbol:
-            # 先确认有流水：代码打错时宁可报错，也不要把已有持仓「重算没了」
-            if not tx_q.filter(
+            # 先确认有流水：代码打错时宁可报错，也不要把已有持仓「重算没了」。
+            # 删除最后一笔流水后是合法的“空流水”场景，由调用方显式放行，
+            # 仍只清空这只股票的结果，不碰其它股票。
+            if not allow_empty_symbol and not tx_q.filter(
                 LiveTradingTransaction.stock_symbol == symbol
             ).count():
                 raise ValueError(f"账户下没有 {symbol} 的成交流水")

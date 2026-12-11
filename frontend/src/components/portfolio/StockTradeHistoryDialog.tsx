@@ -6,6 +6,12 @@ import { Badge } from '@panwatch/base-ui/components/ui/badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import { SIDE_DIALOG_CLASS, SIDE_DIALOG_MAX_WIDTH_MD_CLASS, SIDE_DIALOG_OVERLAY_CLASS, handleFocusOutside, handlePointerDownOutside } from '@panwatch/biz-ui/components/stock-kline-panel'
 import { marketSignTextClass } from '@/lib/market-colors'
+import {
+  matchFlow,
+  type TradeFeeDetail as FeeDetail,
+  type TradeFlowTx as Tx,
+  type TradeFlowRow as FlowRow,
+} from '@/lib/trade-flow'
 import { calcFees, feePartsTotal } from '@/lib/trade-fees'
 
 /** 已平仓交易（FIFO/LIFO 配对结果），用于兜底和顶部汇总 */
@@ -34,41 +40,6 @@ type OpenPosition = {
   current_price: number | null
   opened_at: string
 }
-
-/** 费用分项（后端 fee_detail；历史数据没回填时全为 0） */
-type FeeDetail = {
-  stamp_duty?: number
-  commission?: number
-  handling_fee?: number
-  regulatory_fee?: number
-  settlement_fee?: number
-  transfer_fee?: number
-  other_fee?: number
-}
-
-/** 一笔原始成交（买入或卖出） */
-type Tx = {
-  key: string
-  seq: number             // 同日顺序：原始流水用 id，兜底数据用序号
-  date: string
-  direction: 'buy' | 'sell'
-  price: number
-  qty: number
-  amount: number          // 券商流水的实际收付金额：买入含费用、卖出已扣费用
-  fees: number
-  feeDetail?: FeeDetail | null
-}
-
-/** 流水表里的一行 */
-type FlowRow = Tx & {
-  pnl?: number
-  pnlPct?: number
-  open: boolean        // 买入且还没被卖出消耗 = 当前持仓的一部分
-  remaining?: number   // 该买入批次还没卖掉的股数（仅 open 行有值）
-}
-
-/** 买卖配对关系，用来连线 */
-type Link = { buyKey: string; sellKey: string; pnl: number }
 
 type FlowLine = { d: string; color: string; buyKey: string; sellKey: string }
 
@@ -164,86 +135,6 @@ const FEE_ORDER: [keyof FeeDetail, string][] = [
   ['transfer_fee', 'feeTransferFee'],
   ['other_fee', 'feeOtherFee'],
 ]
-
-/**
- * 用原始流水做 FIFO / LIFO 配对。
- *
- * 和 backend 的 matching.py 保持同一套规则：
- *   - 一笔卖出可能吃掉多个买入批次，按消耗量加权平均算买入成本
- *   - 买入手续费按消耗比例摊进这笔交易
- *   - 剩下的买入批次就是当前持仓
- */
-const matchFlow = (txs: Tx[], method: 'fifo' | 'lifo') => {
-  // 同日多笔按流水顺序，和后端 rebuild() 的 trade_date + id 排序一致
-  const sorted = [...txs].sort((a, b) => {
-    if (a.date !== b.date) return a.date < b.date ? -1 : 1
-    return a.seq - b.seq
-  })
-  const lots: { key: string; qty: number; remaining: number; price: number; fees: number }[] = []
-  const rows: FlowRow[] = []
-  const links: Link[] = []
-
-  for (const t of sorted) {
-    if (t.qty <= 0) continue
-
-    if (t.direction === 'buy') {
-      lots.push({ key: t.key, qty: t.qty, remaining: t.qty, price: t.price, fees: t.fees })
-      rows.push({ ...t, open: false })
-      continue
-    }
-
-    let need = t.qty
-    let entryValue = 0
-    let entryQty = 0
-    let entryFees = 0
-    const consumed: string[] = []
-
-    while (need > 0 && lots.length) {
-      const idx = method === 'fifo' ? 0 : lots.length - 1
-      const lot = lots[idx]
-      const take = Math.min(need, lot.remaining)
-      if (take <= 0) { lots.splice(idx, 1); continue }
-      consumed.push(lot.key)
-      entryValue += lot.price * take
-      entryQty += take
-      if (lot.qty) entryFees += lot.fees * (take / lot.qty)
-      lot.remaining -= take
-      need -= take
-      if (lot.remaining <= 0) lots.splice(idx, 1)
-    }
-
-    if (entryQty === 0) {
-      rows.push({ ...t, open: false })
-      continue
-    }
-
-    const avgEntry = entryValue / entryQty
-    const exitFees = t.qty ? t.fees * (entryQty / t.qty) : 0
-    const totalFees = entryFees + exitFees
-    // 后端每笔交易按 4 位小数落库，前端同口径取整，避免汇总出现分位差
-    const pnl = Math.round(((t.price - avgEntry) * entryQty - totalFees) * 10000) / 10000
-    const costBase = entryValue + totalFees
-
-    rows.push({ ...t, pnl, pnlPct: costBase ? (pnl / costBase) * 100 : 0, open: false })
-    for (const bk of consumed) links.push({ buyKey: bk, sellKey: t.key, pnl })
-  }
-
-  for (const lot of lots) {
-    if (lot.remaining <= 0) continue
-    const row = rows.find(r => r.key === lot.key)
-    // 记下剩余股数：这批可能已被卖掉一部分，按现价估算卖出盈亏必须用剩余量
-    if (row) { row.open = true; row.remaining = lot.remaining }
-  }
-
-  // 剩余持仓成本按剩下的批次算——必须和已实现盈亏同一口径，
-  // 否则「卖出的成本 + 剩余的成本」对不上买入总额，累计盈亏会凭空多一块亏损
-  const left = lots.filter(l => l.remaining > 0)
-  const openQty = left.reduce((s2, l) => s2 + l.remaining, 0)
-  const openCost = openQty
-    ? Math.round((left.reduce((s2, l) => s2 + l.price * l.remaining + (l.qty ? l.fees * (l.remaining / l.qty) : 0), 0) / openQty) * 10000) / 10000
-    : 0
-  return { rows, links, openQty, openCost }
-}
 
 /**
  * 价格走势图 + 买卖点。

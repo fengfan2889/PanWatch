@@ -1,11 +1,12 @@
-import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { TrendingUp, TrendingDown, Wallet, Activity, BarChart3, Bell, RefreshCw, Upload, Plus, X, AlertTriangle, Flag, Timer, Settings, Trash2, Eye, Award, Target, CheckCircle } from 'lucide-react'
+import { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react'
+import { TrendingUp, TrendingDown, Wallet, Activity, BarChart3, Bell, RefreshCw, Upload, Plus, X, AlertTriangle, Flag, Timer, Settings, Trash2, Eye, Award, Target, CheckCircle, Filter } from 'lucide-react'
 import { fetchAPI } from '@panwatch/api/client'
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Input } from '@panwatch/base-ui/components/ui/input'
 import { Label } from '@panwatch/base-ui/components/ui/label'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
+import { Popover, PopoverContent, PopoverTrigger } from '@panwatch/base-ui/components/ui/popover'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import { StockTradeHistoryDialog } from '@/components/portfolio/StockTradeHistoryDialog'
@@ -16,6 +17,7 @@ import { ColumnFilterButton, type ColumnFilterKind } from '@/components/portfoli
 import { FilterSummary } from '@/components/portfolio/FilterSummary'
 import { sortRowsBy, type RowSort } from '@/lib/sort-rows'
 import { marketSignTextClass } from '@/lib/market-colors'
+import { matchFlow, type TradeFlowTx } from '@/lib/trade-flow'
 
 function fmtNum(v: number | null | undefined, digits = 2) {
   if (v == null || Number.isNaN(v)) return '-'
@@ -25,6 +27,15 @@ function fmtPct(v: number | null | undefined) {
   if (v == null || Number.isNaN(v)) return '-'
   return `${Number(v).toFixed(2)}%`
 }
+
+const TX_RAIL_W = 26
+const TX_DOT_X = 15
+const TX_LINE_PROFIT = '#e11d48'
+const TX_LINE_LOSS = '#059669'
+const TX_DOT_BUY = '#0284c7'
+const TX_DOT_OPEN_BUY = '#7c3aed'
+const TX_DOT_SELL = '#d97706'
+
 // 涨跌配色统一走配置（红涨绿跌 / 绿涨红跌），不要硬编码
 function Pnl({ value, suffix = '' }: { value: number; suffix?: string }) {
   return <span className={marketSignTextClass(value)}>{value > 0 ? '+' : ''}{fmtNum(value)}{suffix}</span>
@@ -40,7 +51,7 @@ type Position = {
   trailing_stop_pct: number | null; trailing_trigger_pct: number | null; max_holding_days: number | null; status: string; opened_at: string; closed_at: string; notes: string
 }
 type Trade = { id: number; account_id: number; account_name: string; stock_symbol: string; stock_name: string; quantity: number; entry_price: number; exit_price: number; fees: number; pnl: number; pnl_pct: number; holding_days: number; closed_at: string; exit_reason: string }
-type Transaction = { id: number; account_id: number; stock_symbol: string; stock_market: string; stock_name: string; trade_date: string; direction: string; quantity: number; price: number }
+type Transaction = { id: number; account_id: number; stock_symbol: string; stock_market: string; stock_name: string; trade_date: string; direction: string; quantity: number; price: number; amount?: number; fees?: number; source?: string; fee_detail?: Record<string, number> }
 type ArchiveRow = {
   stock_symbol: string
   stock_name: string
@@ -230,7 +241,24 @@ export default function LiveTradingPage() {
     setPositionSort(prev => nextLivePositionSort(prev, key))
   }, [])
 
-  const [tab, setTab] = useState<'positions' | 'trades' | 'alerts' | 'accounts'>('positions')
+  const [tab, setTab] = useState<'positions' | 'transactions' | 'trades' | 'alerts' | 'accounts'>('positions')
+  // 明细交易记录 Tab：股票过滤 + 后端分页
+  const [txPage, setTxPage] = useState(0)
+  const [txPageSize] = useState(20)
+  const [txSymbol, setTxSymbol] = useState('')
+  // 顶部股票下拉：可输入搜索候选；与行内过滤按钮共享 txSymbol，选择/点按钮都会同步
+  const [txPickerOpen, setTxPickerOpen] = useState(false)
+  const [txPickerQuery, setTxPickerQuery] = useState('')
+  const [txTotal, setTxTotal] = useState(0)
+  const [txRows, setTxRows] = useState<Transaction[]>([])
+  const [txLoading, setTxLoading] = useState(false)
+  const [txMutating, setTxMutating] = useState<number | null>(null)
+  // v1.5：过滤态的配对线、盈亏与点击高亮
+  const [txSelectedKey, setTxSelectedKey] = useState<string | null>(null)
+  const [txLines, setTxLines] = useState<{ d: string; color: string; buyKey: string; sellKey: string }[]>([])
+  const [txRailHeight, setTxRailHeight] = useState(0)
+  const txRailRef = useRef<HTMLDivElement | null>(null)
+  const txRowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const [showImport, setShowImport] = useState(false)
   const [showAddPos, setShowAddPos] = useState(false)
   const [showTradeEntry, setShowTradeEntry] = useState(false)
@@ -531,7 +559,8 @@ export default function LiveTradingPage() {
         // 后端 /trades 默认只返回 50 条；累计盈亏按股票汇总所有已实现盈亏，
         // 不显式放大 limit 会漏掉绝大部分交易（345 条里只拿到 50 条）。
         fetchAPI<any>('/live-trading/trades?limit=100000').catch(() => null),
-        fetchAPI<any>('/live-trading/transactions').catch(() => null),
+        // 平仓次数统计需要全量流水；后端默认只给 20 条，这里显式放大
+        fetchAPI<any>('/live-trading/transactions?limit=100000').catch(() => null),
         fetchAPI<any>(`/live-trading/alerts${qs}`).catch(() => null),
         activeAccount ? fetchAPI<any>(`/live-trading/metrics/summary?account_id=${activeAccount}`).catch(() => null) : Promise.resolve(null),
       ])
@@ -554,6 +583,232 @@ export default function LiveTradingPage() {
   }, [accountFilter, activeAccount, loadLiveQuotes])
 
   useEffect(() => { void loadData() }, [loadData, refreshVersion])
+
+  // ---- 明细交易记录 Tab ----
+  // 股票选项：从 loadData 拉到的全量流水去重派生，保证只列出有流水的股票
+  const txSymbolOptions = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const t of transactions) {
+      if (t.stock_symbol && !map.has(t.stock_symbol)) map.set(t.stock_symbol, t.stock_name || '')
+    }
+    return Array.from(map, ([symbol, name]) => ({ symbol, name }))
+      .sort((a, b) => a.symbol.localeCompare(b.symbol))
+  }, [transactions])
+  const txPickerOptions = useMemo(() => {
+    const q = txPickerQuery.trim().toLowerCase()
+    if (!q) return txSymbolOptions
+    return txSymbolOptions.filter(o =>
+      o.symbol.toLowerCase().includes(q) || o.name.toLowerCase().includes(q))
+  }, [txSymbolOptions, txPickerQuery])
+
+  // v1.5：过滤态才做配对，未过滤时保持轻量表格
+  const txFlow = useMemo(() => {
+    if (!txSymbol.trim()) return null
+    const txs: TradeFlowTx[] = txRows.map(t => ({
+      key: `tx-${t.id}`,
+      seq: t.id,
+      date: t.trade_date,
+      direction: t.direction === 'sell' ? 'sell' : 'buy',
+      price: Number(t.price),
+      qty: Number(t.quantity),
+      amount: Number(t.amount ?? Number(t.price) * Number(t.quantity)),
+      fees: Number(t.fees ?? 0),
+      feeDetail: t.fee_detail ?? null,
+    }))
+    return matchFlow(txs, costMethod)
+  }, [txRows, txSymbol, costMethod])
+
+  const txFlowByKey = useMemo(
+    () => new Map((txFlow?.rows || []).map(r => [r.key, r])),
+    [txFlow],
+  )
+
+  // 点一行时高亮自身与全部配对行；一卖多买时兄弟批次也一起高亮
+  const txHighlightKeys = useMemo(() => {
+    const keys = new Set<string>()
+    if (!txSelectedKey || !txFlow) return keys
+    keys.add(txSelectedKey)
+    for (const link of txFlow.links) {
+      if (link.sellKey === txSelectedKey) {
+        keys.add(link.buyKey)
+      } else if (link.buyKey === txSelectedKey) {
+        keys.add(link.sellKey)
+        for (const sibling of txFlow.links) {
+          if (sibling.sellKey === link.sellKey) keys.add(sibling.buyKey)
+        }
+      }
+    }
+    return keys
+  }, [txSelectedKey, txFlow])
+
+  // 按实际行位置画买卖配对线；过滤态才挂载轨道
+  useLayoutEffect(() => {
+    if (!txFlow || tab !== 'transactions' || txLoading) {
+      setTxLines([])
+      setTxRailHeight(0)
+      return
+    }
+    const container = txRailRef.current
+    if (!container) return
+
+    const measure = () => {
+      const baseTop = container.getBoundingClientRect().top
+      const yOf = new Map<string, { top: number; h: number }>()
+      txRowRefs.current.forEach((el, key) => {
+        if (!el) return
+        const rect = el.getBoundingClientRect()
+        yOf.set(key, { top: rect.top - baseTop, h: rect.height })
+      })
+
+      const spans = txFlow.links
+        .map(link => {
+          const b = yOf.get(link.buyKey)
+          const s = yOf.get(link.sellKey)
+          if (!b || !s) return null
+          const yb = b.top + b.h / 2
+          const ys = s.top + s.h / 2
+          return {
+            y1: Math.min(yb, ys), y2: Math.max(yb, ys), pnl: link.pnl,
+            buyKey: link.buyKey, sellKey: link.sellKey,
+          }
+        })
+        .filter((s): s is { y1: number; y2: number; pnl: number; buyKey: string; sellKey: string } => s != null)
+
+      // 被其它线整段包住的走内侧，避免多条线重叠
+      const withDepth = spans.map(sp => {
+        let depth = 0
+        for (const other of spans) {
+          if (other === sp) continue
+          const contains = other.y1 <= sp.y1 && other.y2 >= sp.y2
+          const identical = other.y1 === sp.y1 && other.y2 === sp.y2
+          if (contains && !identical) depth += 1
+        }
+        return { ...sp, depth }
+      })
+
+      const next: { d: string; color: string; buyKey: string; sellKey: string }[] = []
+      const byDepth = new Map<number, typeof withDepth>()
+      for (const item of withDepth) {
+        const arr = byDepth.get(item.depth) || []
+        arr.push(item)
+        byDepth.set(item.depth, arr)
+      }
+      for (const [depth, group] of [...byDepth].sort((a, b) => a[0] - b[0])) {
+        group.sort((a, b) => a.y1 - b.y1)
+        const laneEnds: number[] = []
+        for (const sp of group) {
+          let lane = laneEnds.findIndex(end => end < sp.y1)
+          if (lane === -1) {
+            lane = laneEnds.length
+            laneEnds.push(sp.y2)
+          } else {
+            laneEnds[lane] = sp.y2
+          }
+          const x = Math.min(3 + Math.min(depth, 4) * 2.5 + lane * 1.4, TX_DOT_X - 1.5)
+          next.push({
+            d: `M ${TX_DOT_X} ${sp.y1} H ${x} V ${sp.y2} H ${TX_DOT_X}`,
+            color: sp.pnl >= 0 ? TX_LINE_PROFIT : TX_LINE_LOSS,
+            buyKey: sp.buyKey,
+            sellKey: sp.sellKey,
+          })
+        }
+      }
+      setTxLines(next)
+      setTxRailHeight(container.scrollHeight)
+    }
+
+    measure()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure)
+      ro.observe(container)
+      return () => ro.disconnect()
+    }
+  }, [txFlow, tab, txLoading, txRows])
+
+  const loadTxPage = useCallback(async () => {
+    setTxLoading(true)
+    try {
+      // 选中某只股票后不分页：一次拉全（单只股票流水通常几十笔）；
+      // 未过滤时保持 20 条分页，避免一次性渲染全部流水。
+      const filtered = !!txSymbol.trim()
+      const params = new URLSearchParams({
+        limit: filtered ? '100000' : String(txPageSize),
+        offset: filtered ? '0' : String(txPage * txPageSize),
+      })
+      if (activeAccount) params.set('account_id', String(activeAccount))
+      if (filtered) params.set('symbol', txSymbol.trim())
+      const res = await fetchAPI<any>(`/live-trading/transactions?${params}`)
+      setTxRows(res?.transactions || [])
+      setTxTotal(res?.total || 0)
+    } catch (e: any) {
+      toast(e?.message || '明细流水加载失败', 'error')
+    } finally {
+      setTxLoading(false)
+    }
+  }, [activeAccount, txPage, txPageSize, txSymbol, toast])
+
+  useEffect(() => {
+    if (tab === 'transactions') void loadTxPage()
+  }, [tab, loadTxPage, refreshVersion])
+
+  // 过滤股票：顶部下拉选择、行内按钮点击都走这里，txSymbol 是唯一状态，天然同步
+  const applyTxSymbol = (symbol: string) => {
+    setTxSymbol(symbol)
+    setTxPage(0)
+    setTxPickerOpen(false)
+    setTxPickerQuery('')
+    setTxSelectedKey(null)
+  }
+  const clearTxSymbol = () => {
+    setTxSymbol('')
+    setTxPage(0)
+    setTxPickerOpen(false)
+    setTxPickerQuery('')
+    setTxSelectedKey(null)
+  }
+
+  const afterTxMutation = (res: any, action: string) => {
+    const rb = res?.rebuild
+    const parts = [`已${action}`]
+    if (rb) parts.push(`重算生成交易 ${rb.trades_created ?? 0} 笔、持仓 ${rb.positions_created ?? 0} 条`)
+    toast(parts.join('，'), 'success')
+    setTxSelectedKey(null)
+    void loadTxPage()
+    refreshAll()
+  }
+
+  const handleDeleteTx = async (tx: Transaction) => {
+    if (!(await confirmAction(
+      `删除 ${tx.stock_symbol} ${tx.trade_date} 的${tx.direction === 'buy' ? '买入' : '卖出'}流水（${fmtNum(tx.price)} × ${tx.quantity}）？此操作不可恢复，将只重算 ${tx.stock_symbol} 的持仓与交易。`,
+      { destructive: true },
+    ))) return
+    setTxMutating(tx.id)
+    try {
+      const res = await fetchAPI<any>(`/live-trading/transactions/${tx.id}`, { method: 'DELETE' })
+      afterTxMutation(res, '删除流水')
+    } catch (e: any) {
+      toast(e?.message || '删除失败', 'error')
+    } finally {
+      setTxMutating(null)
+    }
+  }
+
+  const handleFlipTx = async (tx: Transaction) => {
+    const target = tx.direction === 'buy' ? '卖出' : '买入'
+    if (!(await confirmAction(
+      `将 ${tx.stock_symbol} ${tx.trade_date} 这笔${tx.direction === 'buy' ? '买入' : '卖出'}改为${target}？金额不变，将只重算 ${tx.stock_symbol} 的持仓与交易。`,
+      { destructive: true },
+    ))) return
+    setTxMutating(tx.id)
+    try {
+      const res = await fetchAPI<any>(`/live-trading/transactions/${tx.id}/flip-direction`, { method: 'POST' })
+      afterTxMutation(res, '翻转方向')
+    } catch (e: any) {
+      toast(e?.message || '改变方向失败', 'error')
+    } finally {
+      setTxMutating(null)
+    }
+  }
 
   const handleCostMethod = async (m: 'fifo' | 'lifo') => {
     if (!activeAccount || m === costMethod || recalculating) return
@@ -794,6 +1049,7 @@ export default function LiveTradingPage() {
         <div className="flex gap-1">
           {([
             ['positions', <Eye className="h-4 w-4 mr-1" />, `交易档案 (${archiveRows.length})`],
+            ['transactions', <Activity className="h-4 w-4 mr-1" />, `明细交易记录 (${txTotal})`],
             ['trades', <BarChart3 className="h-4 w-4 mr-1" />, `平仓记录 (${trades.length})`],
             ['alerts', <Bell className="h-4 w-4 mr-1" />, `提醒 (${alerts.length})`],
             ['accounts', <Wallet className="h-4 w-4 mr-1" />, `账户 (${accounts.length})`],
@@ -921,6 +1177,226 @@ export default function LiveTradingPage() {
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'transactions' && (
+        <div className="card p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="text-base font-semibold">明细交易记录</div>
+              <span className="text-[11px] text-muted-foreground">原始逐笔流水 · 共 {txTotal} 条</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Popover open={txPickerOpen} onOpenChange={o => { setTxPickerOpen(o); if (!o) setTxPickerQuery('') }}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    title="选择股票过滤（可输入搜索）"
+                    aria-label="选择股票过滤"
+                    className="inline-flex h-8 min-w-[9rem] items-center justify-between gap-2 rounded-md border border-border bg-background px-2 text-sm hover:bg-accent/60"
+                  >
+                    <span className={txSymbol ? 'font-mono text-foreground' : 'text-muted-foreground'}>
+                      {txSymbol || '全部股票'}
+                    </span>
+                    <Filter className="h-3.5 w-3.5 text-muted-foreground" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" sideOffset={6} className="w-64 p-2">
+                  <Input
+                    autoFocus
+                    className="h-8 text-xs"
+                    placeholder="输入代码或名称搜索"
+                    value={txPickerQuery}
+                    onChange={e => setTxPickerQuery(e.target.value)}
+                  />
+                  <div className="mt-2 max-h-56 overflow-y-auto scrollbar">
+                    <button
+                      type="button"
+                      className={`flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-accent ${!txSymbol ? 'bg-accent/60 text-primary' : ''}`}
+                      onClick={() => applyTxSymbol('')}
+                    >全部股票</button>
+                    {txPickerOptions.map(opt => (
+                      <button
+                        key={opt.symbol}
+                        type="button"
+                        className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent ${txSymbol === opt.symbol ? 'bg-accent/60 text-primary' : ''}`}
+                        onClick={() => applyTxSymbol(opt.symbol)}
+                      >
+                        <span className="font-mono">{opt.symbol}</span>
+                        <span className="truncate text-muted-foreground">{opt.name}</span>
+                      </button>
+                    ))}
+                    {txPickerOptions.length === 0 && (
+                      <div className="px-2 py-3 text-center text-xs text-muted-foreground">无匹配股票</div>
+                    )}
+                  </div>
+                </PopoverContent>
+              </Popover>
+              {txSymbol && <Button variant="ghost" size="sm" onClick={clearTxSymbol}>清除</Button>}
+              <Button variant="outline" size="sm" onClick={() => setShowTradeEntry(true)}><Plus className="h-4 w-4 mr-1" />记一笔</Button>
+            </div>
+          </div>
+          {txLoading ? (
+            <div className="py-16 text-center text-muted-foreground">加载中…</div>
+          ) : txRows.length === 0 ? (
+            <div className="py-16 text-center text-muted-foreground">
+              {txSymbol ? '没有该股票的流水记录。' : '暂无明细流水。可通过「记一笔」或「导入流水」添加。'}
+            </div>
+          ) : (
+            <div ref={txRailRef} className="relative overflow-x-auto scrollbar">
+              {txFlow && (
+                <svg
+                  className="pointer-events-none absolute left-0 top-0 z-10"
+                  width={TX_RAIL_W}
+                  height={txRailHeight}
+                  aria-hidden="true"
+                >
+                  {txLines.map(line => (
+                    <path
+                      key={`${line.buyKey}-${line.sellKey}`}
+                      d={line.d}
+                      fill="none"
+                      stroke={line.color}
+                      strokeWidth={1.2}
+                      data-testid="tx-pair-line"
+                    />
+                  ))}
+                </svg>
+              )}
+              <table
+                className="w-full table-fixed text-[12px]"
+                style={{
+                  marginLeft: txFlow ? TX_RAIL_W : 0,
+                  width: txFlow ? `calc(100% - ${TX_RAIL_W}px)` : undefined,
+                }}
+              >
+                <thead>
+                  <tr className="border-b border-border/30 bg-accent/20 text-left text-[11px] font-semibold text-muted-foreground">
+                    <th className="whitespace-nowrap px-4 py-2">成交时间</th>
+                    <th className="whitespace-nowrap px-4 py-2">方向</th>
+                    <th className="whitespace-nowrap px-4 py-2">股票</th>
+                    <th className="whitespace-nowrap px-4 py-2 text-right">数量</th>
+                    <th className="whitespace-nowrap px-4 py-2 text-right">价格</th>
+                    <th className="whitespace-nowrap px-4 py-2 text-right">金额</th>
+                    <th className="whitespace-nowrap px-4 py-2 text-right">费用</th>
+                    {txFlow && <th className="whitespace-nowrap px-4 py-2 text-right">盈亏</th>}
+                    <th className="whitespace-nowrap px-4 py-2">来源</th>
+                    <th
+                      data-testid="tx-operation-header"
+                      className={`whitespace-nowrap px-4 py-2 text-right ${txFlow ? 'sticky right-0 z-20 border-l border-border/50 bg-accent/20' : ''}`}
+                    >操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {txRows.map(tx => {
+                    const key = `tx-${tx.id}`
+                    const flowRow = txFlowByKey.get(key)
+                    const isSelected = txSelectedKey === key
+                    const isPaired = txHighlightKeys.has(key)
+                    const soldQty = flowRow?.soldQty ?? 0
+                    return (
+                      <tr
+                        key={tx.id}
+                        ref={el => { if (el) txRowRefs.current.set(key, el); else txRowRefs.current.delete(key) }}
+                        onClick={txFlow ? () => setTxSelectedKey(prev => prev === key ? null : key) : undefined}
+                        className={`border-b border-border/50 ${txFlow ? 'cursor-pointer' : ''} hover:bg-accent/30 ${isSelected ? 'bg-primary/15 ring-1 ring-primary/40' : isPaired ? 'bg-primary/[0.07]' : ''}`}
+                      >
+                        <td
+                          className="relative whitespace-nowrap px-4 py-2.5 font-mono"
+                          style={{ paddingLeft: txFlow ? TX_DOT_X + 16 : undefined }}
+                        >
+                          {txFlow && (
+                            <span
+                              className="pointer-events-none absolute"
+                              style={{
+                                left: TX_DOT_X - 3, top: '50%', marginTop: -3,
+                                width: 6, height: 6, borderRadius: 9999,
+                                background: tx.direction === 'sell' ? TX_DOT_SELL : flowRow?.open ? TX_DOT_OPEN_BUY : TX_DOT_BUY,
+                              }}
+                            />
+                          )}
+                          {tx.trade_date}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <Badge className={tx.direction === 'buy' ? 'bg-market-up/10 text-market-up' : 'bg-market-down/10 text-market-down'}>
+                            {tx.direction === 'buy' ? '买入' : '卖出'}
+                          </Badge>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <span className="font-mono font-medium">{tx.stock_symbol}</span>
+                          <span className="ml-1.5 text-muted-foreground">{tx.stock_name}</span>
+                          <button
+                            type="button"
+                            title={`只看 ${tx.stock_symbol} 的流水`}
+                            aria-label={`只看 ${tx.stock_symbol} 的流水`}
+                            className={`ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded align-middle transition-colors hover:bg-accent ${txSymbol === tx.stock_symbol ? 'text-primary' : 'text-muted-foreground/50 hover:text-foreground'}`}
+                            onClick={e => { e.stopPropagation(); applyTxSymbol(tx.stock_symbol) }}
+                          >
+                            <Filter className="h-3 w-3" />
+                          </button>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono">
+                          {fmtNum(tx.quantity, 0)}
+                          {txFlow && tx.direction === 'buy' && soldQty > 0 && (
+                            <span data-testid="tx-sold-qty" className="ml-0.5 text-[10px] text-muted-foreground">-{fmtNum(soldQty, 0)}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono">{fmtNum(tx.price)}</td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono">
+                          {tx.direction === 'buy' ? '-' : '+'}{fmtNum(tx.amount ?? tx.price * tx.quantity)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-muted-foreground">{fmtNum(tx.fees)}</td>
+                        {txFlow && (
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono">
+                            {flowRow?.pnl == null ? (
+                              <span className="text-muted-foreground">--</span>
+                            ) : (
+                              <span className={marketSignTextClass(flowRow.pnl)}>
+                                {flowRow.pnl >= 0 ? '+' : ''}{fmtNum(flowRow.pnl)}
+                                {flowRow.pnlPct != null && (
+                                  <span className="ml-1 text-[10px]">{flowRow.pnlPct >= 0 ? '+' : ''}{fmtNum(flowRow.pnlPct)}%</span>
+                                )}
+                              </span>
+                            )}
+                          </td>
+                        )}
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">{tx.source === 'manual' ? '手动' : '导入'}</td>
+                        <td
+                          data-testid="tx-operation-cell"
+                          className={`whitespace-nowrap px-4 py-2.5 text-right ${txFlow ? 'sticky right-0 z-20 border-l border-border/50 bg-card' : ''}`}
+                        >
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost" size="sm" className="h-7 px-2 text-xs"
+                              title={tx.direction === 'buy' ? '买入改卖出' : '卖出改买入'}
+                              disabled={txMutating === tx.id}
+                              onClick={e => { e.stopPropagation(); void handleFlipTx(tx) }}
+                            >改方向</Button>
+                            <Button
+                              variant="ghost" size="sm" className="h-7 px-2 text-xs text-market-down hover:text-market-down"
+                              title="删除流水并重算本股票"
+                              disabled={txMutating === tx.id}
+                              onClick={e => { e.stopPropagation(); void handleDeleteTx(tx) }}
+                            ><Trash2 className="h-3.5 w-3.5" /></Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!txSymbol && txTotal > txPageSize && (
+            <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+              <span>第 {txPage + 1} / {Math.ceil(txTotal / txPageSize)} 页</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" className="h-7" disabled={txPage === 0 || txLoading} onClick={() => setTxPage(p => p - 1)}>上一页</Button>
+                <Button variant="outline" size="sm" className="h-7" disabled={(txPage + 1) * txPageSize >= txTotal || txLoading} onClick={() => setTxPage(p => p + 1)}>下一页</Button>
+              </div>
             </div>
           )}
         </div>
