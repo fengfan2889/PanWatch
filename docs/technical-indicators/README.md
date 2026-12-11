@@ -1,9 +1,10 @@
 # PanWatch 技术指标说明
 
-- 更新日期：2026-12-10
+- 更新日期：2026-12-11
 - 适用范围：K 线摘要、技术指标徽标、评分卡、AI 上下文、K 线图副图
-- 单一数据源：`src/platform/marketdata/collectors/kline_collector.py`
-- 评分实现：`frontend/src/lib/kline-scorer.ts`、`frontend/packages/biz-ui/src/components/kline-summary-dialog.tsx`
+- 单一数据源：`src/platform/marketdata/collectors/kline_collector.py`（只输出状态字符串，**不输出分数**）
+- 评分实现：`frontend/src/lib/kline-scorer.ts`（唯一实现，`buildKlineSuggestion`）。后端 `get_kline_summary()` 不含 `score` 字段；`kline-summary-dialog.tsx`、`suggestion-badge.tsx`、`stock-insight-modal.tsx`、`Stocks.tsx` 雷达排序都调用这一个函数，**不要在组件里重写累加逻辑**
+- 评分单测：`frontend/tests/indicators/kline-scorer.test.ts`（权重表、动作阈值、明细与总分一致性）
 - 副图状态徽标：`frontend/packages/biz-ui/src/components/InteractiveKline.tsx`。K 线副图标题右侧的状态由前端用本地 K 线重算（`detectCrossWithinWindow`、`interpretMacdStatus`、`interpretKdjStatus`、`interpretRsiStatus`、`interpretBollStatus`），**窗口与阈值必须与本文一致**，否则同一只股票会出现“图上说中性、摘要说金叉”。
 - 详细 MACD 设计文档：`docs/macd-signal-enhancement.zh-CN.md`
 
@@ -304,7 +305,9 @@ volume_ratio = 今日成交量 / 5日均量
 
 ## 12. 综合评分卡
 
-实现：`frontend/src/lib/kline-scorer.ts` 与 `frontend/packages/biz-ui/src/components/kline-summary-dialog.tsx`。
+实现：`frontend/src/lib/kline-scorer.ts` 的 `buildKlineSuggestion()`，全仓唯一。摘要弹窗、徽章、个股洞察弹窗、`Stocks.tsx` 雷达排序都调用它，组件内不再复算——此前 `kline-summary-dialog.tsx` 里有一份逐项重抄的实现，已删除，否则改一处规则要改两个文件。
+
+返回值字段：`score`（总分）、`action` / `action_label`（动作）、`evidence`（明细，含 0 分项）、`tags`（命中标签，用于 `signal` 文案）。`signal` 由 tags 拼接，无标签时回退“技术面中性”。
 
 评分是第 1 至第 7 节中可计分项目的代数和；均线交织、中性 RSI、普通带宽、K 线形态等不产生分值。
 
@@ -334,13 +337,14 @@ volume_ratio = 今日成交量 / 5日均量
 - `frontend/tests/indicators/kdj.test.ts`
 - `frontend/tests/indicators/boll.test.ts`
 - `frontend/tests/indicators/group-status.test.ts`
+- `frontend/tests/indicators/kline-scorer.test.ts`
 - `frontend/tests/i18n/dynamic-labels.test.ts`
 
 新增或修改指标口径时，应同步更新：
 
 1. `kline_collector.py` 的计算与摘要字段；
 2. `KlineSummaryData` 类型定义；
-3. `kline-scorer.ts` 和 `kline-summary-dialog.tsx` 的评分逻辑；
+3. `kline-scorer.ts` 的评分逻辑（只此一处）；
 4. `InteractiveKline.tsx` 的副图状态判定（交叉窗口、阈值、带宽分档）；
 5. 中英文案 `frontend/src/i18n/locales/{zh-CN,en-US}/biz-ui.ts`；
 6. AI 上下文、TradingAgents 工具、研报与异动签名字段；

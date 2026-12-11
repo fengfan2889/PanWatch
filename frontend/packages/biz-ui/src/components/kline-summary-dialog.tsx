@@ -93,48 +93,6 @@ function formatLocalDateTime(iso: string | undefined, locale: string): string {
   }
 }
 
-function buildLocalizedSuggestion(s: KlineSummaryData, holding: boolean | undefined, tr: Translate) {
-  const scored = buildKlineSuggestion(s, holding, tr)
-  const items: Array<{ text: string; delta: number }> = []
-  const add = (key: string, delta: number, options?: Record<string, unknown>) => items.push({ text: tr(`items.${key}`, options), delta })
-
-  if (s.trend?.includes('多头')) add('trendBull', 2)
-  else if (s.trend?.includes('空头')) add('trendBear', -2)
-  if (s.macd_status?.includes('金叉')) add('macdGolden', 2)
-  if (s.macd_status?.includes('死叉')) add('macdDeath', -2)
-  if (s.macd_hist_trend === '上行') add('macdHistUp', 1)
-  else if (s.macd_hist_trend === '下行') add('macdHistDown', -1)
-  if (s.macd_hist_reversal === '上行反转') add('macdHistReversalUp', -1)
-  else if (s.macd_hist_reversal === '下行反转') add('macdHistReversalDown', 1)
-  if (s.rsi_status?.includes('超卖')) add('rsiOversold', 1)
-  else if (s.rsi_status?.includes('偏强')) add('rsiStrong', 1)
-  else if (s.rsi_status?.includes('超买')) add('rsiOverbought', -1)
-  else if (s.rsi_status?.includes('偏弱')) add('rsiWeak', -1)
-  if (s.kdj_cross === '金叉') add('kdjGolden', 1)
-  else if (s.kdj_cross === '死叉') add('kdjDeath', -1)
-  else if (s.kdj_spread_trend && typeof s.kdj_spread === 'number') {
-    const bullish = s.kdj_spread >= 0
-    if (s.kdj_spread_trend === '开口扩大') add(bullish ? 'kdjSpreadExpandBull' : 'kdjSpreadExpandBear', bullish ? 1 : -1)
-    else add(bullish ? 'kdjSpreadContractBull' : 'kdjSpreadContractBear', bullish ? -1 : 1)
-  }
-  // 与 kline-scorer 保持同一口径：BOLL 走均值回归，2σ 外视为超买/超卖
-  if (s.boll_status?.includes('突破上轨')) add('bollUpper', -1)
-  else if (s.boll_status?.includes('跌破下轨')) add('bollLower', 1)
-  else if (s.boll_trend === '上行趋势') add('bollUpTrend', 1)
-  else if (s.boll_trend === '下行趋势') add('bollDownTrend', -1)
-  if (s.volume_trend?.includes('放量')) add('volumeUp', 1)
-  else if (s.volume_trend?.includes('缩量')) add('volumeDown', -1)
-  if (s.last_close != null && s.support != null && s.support > 0 && s.last_close <= s.support * 1.02) add('nearSupport', 1)
-  if (s.last_close != null && s.resistance != null && s.resistance > 0 && s.last_close >= s.resistance * 0.98) add('nearResistance', -1)
-
-  return {
-    ...scored,
-    action_label: tr(`actions.${scored.action}`),
-    signal: items.filter((item) => item.delta !== 0).slice(0, 4).map((item) => item.text).join(' / '),
-    items,
-  }
-}
-
 export function KlineSummaryDialog({
   open,
   onOpenChange,
@@ -173,8 +131,9 @@ export function KlineSummaryDialog({
   }, [open, symbol, market, initialSummary])
 
   const effectiveSummary = initialSummary || summary
+  // 评分只有 kline-scorer 一处实现，弹窗直接复用，避免与徽章、雷达各算一套
   const suggestion = useMemo(
-    () => effectiveSummary ? buildLocalizedSuggestion(effectiveSummary, hasPosition, tr) : null,
+    () => effectiveSummary ? buildKlineSuggestion(effectiveSummary, hasPosition, tr) : null,
     [effectiveSummary, hasPosition, i18n.resolvedLanguage, i18n.language],
   )
 
@@ -248,9 +207,9 @@ export function KlineSummaryDialog({
                   </span>
                 </div>
                 {suggestion.signal && <div className="mt-2 text-[12px] font-medium text-foreground">{suggestion.signal}</div>}
-                {suggestion.items.length > 0 && (
+                {suggestion.evidence.length > 0 && (
                   <div className="mt-2 space-y-1">
-                    {suggestion.items.map((item, index) => (
+                    {suggestion.evidence.map((item, index) => (
                       <div key={`${item.text}-${index}`} className="flex items-center justify-between gap-3 text-[11px]">
                         <span className="text-muted-foreground">{item.text}</span>
                         <span className={`font-mono ${item.delta > 0 ? 'text-market-up' : item.delta < 0 ? 'text-market-down' : 'text-market-flat'}`}>
