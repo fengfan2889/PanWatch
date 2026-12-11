@@ -33,3 +33,5 @@ docs/superpowers/
 .superpowers/
 .worktrees/
 /.workbuddy-ai/memory/*
+/.workbuddy-ai/tmp/*
+
