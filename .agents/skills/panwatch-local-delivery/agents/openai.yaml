@@ -1,4 +1,4 @@
 interface:
   display_name: "PanWatch 本地验收与交付"
-  short_description: "PanWatch 开发、隔离验收与报告；提交/推送/建 PR 均须用户明确要求"
-  default_prompt: "使用 $panwatch-local-delivery 完成这次需求的实现、本地隔离验收与报告；改动留在工作区，不自动提交、不推送、不建 PR，除非我明确要求。"
+  short_description: "PanWatch 开发、隔离验收与报告；前端改动验证后可直部署，部署必更版本日期但不写说明"
+  default_prompt: "使用 $panwatch-local-delivery 完成这次需求的实现、本地隔离验收与报告；不自动提交、不推送、不建 PR。前端页面改动验证通过后可直接部署；部署必须递增版本号并刷新当天日期时间戳，但不写版本说明，除非我明确要求。"
