@@ -29,8 +29,13 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     /** 覆盖遮罩样式：并排布局下需要把遮罩变透明并放行点击，让右侧面板可交互。 */
     overlayClassName?: string
+    /**
+     * 仅点右上角叉号时触发。Esc / 点外部 / 切换入口都不会走这里，
+     * 用于「叉号关闭弹窗时一并关掉并排的 K 线面板」这类联动。
+     */
+    onCloseClick?: () => void
   }
->(({ className, overlayClassName, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+>(({ className, overlayClassName, children, onOpenAutoFocus, onCloseAutoFocus, onCloseClick, ...props }, ref) => {
   const openerRef = React.useRef<HTMLElement | null>(null)
   return (
     <DialogPortal>
@@ -59,6 +64,7 @@ const DialogContent = React.forwardRef<
         {children}
         <DialogPrimitive.Close
           className="absolute right-4 top-4 w-8 h-8 rounded-xl flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-all"
+          onClick={onCloseClick}
         >
           <X className="h-4 w-4" />
         </DialogPrimitive.Close>

@@ -317,12 +317,27 @@ export default function StocksPage() {
     setKlinePanelTarget({ symbol, market: market || 'CN', name, hasPosition: !!hasPosition })
     setSideLayout(true)
   }, [])
-  const closeKlinePanel = useCallback(() => setKlinePanelTarget(null), [])
+  const closeKlinePanel = useCallback(() => {
+    setKlinePanelTarget(null)
+  }, [])
   const [insightOpen, setInsightOpen] = useState(false)
   const [insightSymbol, setInsightSymbol] = useState('')
   const [insightMarket, setInsightMarket] = useState('CN')
   const [insightName, setInsightName] = useState<string | undefined>(undefined)
   const [insightHasPosition, setInsightHasPosition] = useState(false)
+
+  // sideLayout 的存活期 = 「K 线面板开着 或 至少一个入口弹窗开着」。
+  //
+  // 必须把 klinePanelTarget 也算进去：之前只看三个弹窗状态，点另一个入口时旧弹窗刚关、
+  // 面板还开着，sideLayout 却在同一次渲染里翻成 false。那个仍在 DOM 里的弹窗 modal 由
+  // false→true，Radix 立刻给 body 设 pointer-events:none，导致 pointerdown 落在按钮上、
+  // 但 pointerup/click 被重定向到 html —— 表现为「点一次只关旧弹窗，要点两次才开新的」。
+  useEffect(() => {
+    if (insightOpen || klineDialogOpen || historyStock || klinePanelTarget) return
+    // 全部关闭后再延迟一拍复位，等 Radix 把关闭中的 Dialog 真正卸载
+    const id = window.setTimeout(() => setSideLayout(false), 200)
+    return () => window.clearTimeout(id)
+  }, [insightOpen, klineDialogOpen, historyStock, klinePanelTarget])
 
   // Market status
   const [marketStatus, setMarketStatus] = useState<MarketStatus[]>([])
@@ -849,11 +864,22 @@ export default function StocksPage() {
   }, [loadNews])
 
   const openStockDetail = useCallback((stockSymbol: string, stockMarket: string, stockName?: string, hasPosition?: boolean) => {
+    // 非模态弹窗不会被遮罩挡住，所以"点另一个入口"会直接落到按钮上。
+    // 这里显式关掉其它入口弹窗，切换只走一次渲染，不依赖 Radix 的外部点击关闭时序。
+    setHistoryStock(null)
+    setKlineDialogOpen(false)
     setInsightSymbol(stockSymbol)
     setInsightMarket(stockMarket || 'CN')
     setInsightName(stockName)
     setInsightHasPosition(!!hasPosition)
     setInsightOpen(true)
+  }, [])
+
+  /** 打开历史交易弹窗（关注/持仓桌面/持仓移动三个入口共用），同时关掉其它入口弹窗。 */
+  const openTradeHistory = useCallback((symbol: string, name: string) => {
+    setInsightOpen(false)
+    setKlineDialogOpen(false)
+    setHistoryStock({ symbol, name })
   }, [])
 
   const formatPreviewTime = (iso: string): string => {
@@ -2277,7 +2303,7 @@ export default function StocksPage() {
                                       type="button"
                                       className="font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
                                       title={stockT('stocksPage.messages.tradeHistoryTitle')}
-                                      onClick={() => { setHistoryStock({ symbol: pos.symbol, name: pos.name }); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
+                                      onClick={() => { openTradeHistory(pos.symbol, pos.name); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
                                     >
                                       {pos.symbol}
                                     </button>
@@ -2309,6 +2335,7 @@ export default function StocksPage() {
                                               compact
                                               sideBySide
                                               onRequestKline={() => openKlinePanel(pos.symbol, pos.market, pos.name, true)}
+                                              onCloseClick={closeKlinePanel}
                                             />
                                           )}
                                           {score != null && (
@@ -2472,7 +2499,7 @@ export default function StocksPage() {
                                     type="button"
                                     className="shrink-0 font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
                                     title={stockT('stocksPage.messages.tradeHistoryTitle')}
-                                    onClick={() => { setHistoryStock({ symbol: pos.symbol, name: pos.name }); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
+                                    onClick={() => { openTradeHistory(pos.symbol, pos.name); openKlinePanel(pos.symbol, pos.market, pos.name, true) }}
                                   >
                                     {pos.symbol}
                                   </button>
@@ -2508,6 +2535,7 @@ export default function StocksPage() {
                                       hasPosition={true}
                                       sideBySide
                                       onRequestKline={() => openKlinePanel(pos.symbol, pos.market, pos.name, true)}
+                                              onCloseClick={closeKlinePanel}
                                     />
                                   </div>
                                 ) : null
@@ -2757,7 +2785,7 @@ export default function StocksPage() {
                               type="button"
                               className="font-mono text-[12px] font-semibold text-foreground hover:text-primary hover:underline underline-offset-2"
                               title={stockT('stocksPage.messages.tradeHistoryTitle')}
-                              onClick={(e) => { e.stopPropagation(); setHistoryStock({ symbol: stock.symbol, name: stock.name }); openKlinePanel(stock.symbol, stock.market, stock.name, held) }}
+                              onClick={(e) => { e.stopPropagation(); openTradeHistory(stock.symbol, stock.name); openKlinePanel(stock.symbol, stock.market, stock.name, held) }}
                             >
                               {stock.symbol}
                             </button>
@@ -2784,6 +2812,7 @@ export default function StocksPage() {
                                     compact
                                     sideBySide
                                     onRequestKline={() => openKlinePanel(stock.symbol, stock.market, stock.name, held)}
+                                    onCloseClick={closeKlinePanel}
                                   />
                                 )}
                                 {radarScore != null && (
@@ -2874,13 +2903,14 @@ export default function StocksPage() {
       {/* Kline Dialog */}
       <KlineSummaryDialog
         open={klineDialogOpen}
-        onOpenChange={o => { setKlineDialogOpen(o); if (!o) setSideLayout(false) }}
+        onOpenChange={o => setKlineDialogOpen(o)}
         symbol={klineDialogSymbol}
         market={klineDialogMarket}
         stockName={klineDialogName}
         hasPosition={klineDialogHasPosition}
         initialSummary={klineDialogInitialSummary as any}
         sideBySide={sideLayout}
+        onCloseClick={closeKlinePanel}
       />
 
       {/* 右侧 K 线面板：与左侧弹窗并排 */}
@@ -2894,13 +2924,14 @@ export default function StocksPage() {
 
       <StockInsightModal
         open={insightOpen}
-        onOpenChange={o => { setInsightOpen(o); if (!o) setSideLayout(false) }}
+        onOpenChange={o => setInsightOpen(o)}
         symbol={insightSymbol}
         market={insightMarket}
         stockName={insightName}
         hasPosition={insightHasPosition}
         sideBySide={sideLayout}
         onRequestKline={() => openKlinePanel(insightSymbol, insightMarket, insightName, insightHasPosition)}
+        onCloseClick={closeKlinePanel}
       />
 
       {/* TradingAgents 深度分析弹窗 */}
@@ -3197,11 +3228,12 @@ export default function StocksPage() {
 
       <StockTradeHistoryDialog
         open={!!historyStock}
-        onOpenChange={o => { if (!o) { setHistoryStock(null); setSideLayout(false) } }}
+        onOpenChange={o => { if (!o) setHistoryStock(null) }}
         symbol={historyStock?.symbol ?? null}
         name={historyStock?.name}
         onRebuilt={() => { void reloadAfterManualTrade() }}
         sideBySide={sideLayout}
+        onCloseClick={closeKlinePanel}
       />
 
       <ManualTradeDialog

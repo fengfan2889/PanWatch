@@ -104,6 +104,83 @@ describe('Stocks 并排 K 线面板', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
+  it('代码弹窗开着时点名称，一次点击就要切到名称弹窗', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /^关注/ }))
+    await user.click(await screen.findByRole('button', { name: '600887' }))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+
+    await user.click(await screen.findByRole('button', { name: '伊利股份' }))
+
+    // 只能剩一个弹窗，且必须是名称入口的洞察弹窗（带 data-side-by-side）。
+    // 若这里查到 0 个，说明这次点击只关掉了代码弹窗、没开新的。
+    await waitFor(() => {
+      const dialogs = screen.queryAllByRole('dialog')
+      expect(dialogs).toHaveLength(1)
+      expect(dialogs[0].getAttribute('data-side-by-side')).toBe('true')
+    })
+  })
+
+  it('AI 建议弹窗开着时点名称，一次点击就要切到名称弹窗', async () => {
+    mockApi(true)
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /^关注/ }))
+    const [aiBadge] = await screen.findAllByRole('button', { name: /买入/ })
+    await user.click(aiBadge)
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+
+    await user.click(await screen.findByRole('button', { name: '伊利股份' }))
+
+    await waitFor(() => {
+      const dialogs = screen.queryAllByRole('dialog')
+      expect(dialogs).toHaveLength(1)
+      expect(dialogs[0].getAttribute('data-side-by-side')).toBe('true')
+    })
+  })
+
+  it('点代码弹窗的叉号会同时关闭右侧 K 线面板', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /^关注/ }))
+    await user.click(await screen.findByRole('button', { name: '600887' }))
+    await waitFor(() => expect(klinePanel()).not.toBeNull())
+
+    // 洞察弹窗在本测试里是轻量替身，用真实的历史交易弹窗验证叉号联动
+    const dialog = screen.getByRole('dialog')
+    const closeButton = dialog.querySelector('button.absolute.right-4') as HTMLElement
+    expect(closeButton).not.toBeNull()
+    await user.click(closeButton)
+
+    await waitFor(() => {
+      expect(screen.queryAllByRole('dialog')).toHaveLength(0)
+      expect(klinePanel()).toBeNull()
+    })
+  })
+
+  it('点其它入口区域关闭弹窗时保留右侧 K 线面板', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /^关注/ }))
+    await user.click(await screen.findByRole('button', { name: '600887' }))
+    await waitFor(() => expect(klinePanel()).not.toBeNull())
+
+    // 点页面上的持仓 tab，走 Radix 的「外部点击关闭」，不是叉号
+    const [positionsTab] = screen.getAllByRole('button', { name: /^持仓/ })
+    await user.click(positionsTab)
+
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
+    expect(klinePanel()).not.toBeNull()
+  })
+
   it('洞察弹窗内的 K 线入口复用了同一个右侧面板', async () => {
     mockApi()
     const user = userEvent.setup()

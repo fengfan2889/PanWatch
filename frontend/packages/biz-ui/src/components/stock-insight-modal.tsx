@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import { SuggestionBadge, type KlineSummary, type SuggestionInfo } from '@panwatch/biz-ui/components/suggestion-badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
-import { SIDE_DIALOG_CLASS, SIDE_DIALOG_MAX_WIDTH_XL_CLASS, SIDE_DIALOG_OVERLAY_CLASS, guardOutsideClick } from '@panwatch/biz-ui/components/stock-kline-panel'
+import { SIDE_DIALOG_CLASS, SIDE_DIALOG_MAX_WIDTH_XL_CLASS, SIDE_DIALOG_OVERLAY_CLASS, handleFocusOutside, handlePointerDownOutside } from '@panwatch/biz-ui/components/stock-kline-panel'
 import { KlineIndicators, localizeTechnicalStatus } from '@panwatch/biz-ui/components/kline-indicators'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
 import StockPriceAlertPanel from '@panwatch/biz-ui/components/stock-price-alert-panel'
@@ -343,6 +343,8 @@ export default function StockInsightModal(props: {
   sideBySide?: boolean
   /** 请求打开右侧 K 线面板（原「K线」tab 的替代入口）。 */
   onRequestKline?: () => void
+  /** 仅点右上角叉号时触发：联动关闭右侧 K 线面板；外部点击 / Esc / 切换入口不走这里。 */
+  onCloseClick?: () => void
 }) {
   const { toast } = useToast()
   const { palette } = useMarketColors()
@@ -1268,8 +1270,9 @@ export default function StockInsightModal(props: {
         <DialogContent
           className={`w-[92vw] max-w-6xl p-5 md:p-6 overflow-x-hidden ${props.sideBySide ? `${SIDE_DIALOG_CLASS} ${SIDE_DIALOG_MAX_WIDTH_XL_CLASS}` : ''}`}
           overlayClassName={props.sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
-          onPointerDownOutside={props.sideBySide ? guardOutsideClick : undefined}
-          onInteractOutside={props.sideBySide ? guardOutsideClick : undefined}
+          onPointerDownOutside={props.sideBySide ? handlePointerDownOutside : undefined}
+          onFocusOutside={props.sideBySide ? handleFocusOutside : undefined}
+          onCloseClick={props.onCloseClick}
         >
           <DialogHeader className="mb-3">
             <div className="flex items-start justify-between gap-3 pr-10 md:pr-8">

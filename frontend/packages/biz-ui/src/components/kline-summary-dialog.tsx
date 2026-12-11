@@ -7,7 +7,7 @@ import { Button } from '@panwatch/base-ui/components/ui/button'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
 import { TechnicalBadge, technicalToneFromSuggestionAction } from '@panwatch/biz-ui/components/technical-badge'
 import { KlineIndicators, localizeTechnicalStatus } from '@panwatch/biz-ui/components/kline-indicators'
-import { SIDE_DIALOG_CLASS, SIDE_DIALOG_OVERLAY_CLASS, guardOutsideClick } from '@panwatch/biz-ui/components/stock-kline-panel'
+import { SIDE_DIALOG_CLASS, SIDE_DIALOG_OVERLAY_CLASS, handleFocusOutside, handlePointerDownOutside } from '@panwatch/biz-ui/components/stock-kline-panel'
 
 export interface KlineSummaryData {
   timeframe?: string
@@ -79,6 +79,8 @@ interface KlineSummaryDialogProps {
   initialSummary?: KlineSummaryData | null
   /** 与右侧 K 线面板并排：改为非模态并左上锚定。 */
   sideBySide?: boolean
+  /** 仅点右上角叉号时触发：联动关闭右侧 K 线面板。 */
+  onCloseClick?: () => void
 }
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -103,6 +105,7 @@ export function KlineSummaryDialog({
   hasPosition,
   initialSummary = null,
   sideBySide = false,
+  onCloseClick,
 }: KlineSummaryDialogProps) {
   const { t, i18n } = useTranslation('bizUi')
   const tr: Translate = (key, options) =>
@@ -171,8 +174,9 @@ export function KlineSummaryDialog({
       <DialogContent
         className={`max-w-md ${sideBySide ? SIDE_DIALOG_CLASS : ''}`}
         overlayClassName={sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
-        onPointerDownOutside={sideBySide ? guardOutsideClick : undefined}
-        onInteractOutside={sideBySide ? guardOutsideClick : undefined}
+        onPointerDownOutside={sideBySide ? handlePointerDownOutside : undefined}
+        onFocusOutside={sideBySide ? handleFocusOutside : undefined}
+        onCloseClick={onCloseClick}
         onClick={(event) => event.stopPropagation()}
       >
         <DialogHeader>

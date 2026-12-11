@@ -4,7 +4,7 @@ import { fetchAPI } from '@panwatch/api/client'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
-import { SIDE_DIALOG_CLASS, SIDE_DIALOG_MAX_WIDTH_MD_CLASS, SIDE_DIALOG_OVERLAY_CLASS, guardOutsideClick } from '@panwatch/biz-ui/components/stock-kline-panel'
+import { SIDE_DIALOG_CLASS, SIDE_DIALOG_MAX_WIDTH_MD_CLASS, SIDE_DIALOG_OVERLAY_CLASS, handleFocusOutside, handlePointerDownOutside } from '@panwatch/biz-ui/components/stock-kline-panel'
 import { marketSignTextClass } from '@/lib/market-colors'
 import { calcFees, feePartsTotal } from '@/lib/trade-fees'
 
@@ -91,6 +91,8 @@ interface Props {
   onRebuilt?: () => void
   /** 与右侧 K 线面板并排：改为非模态并左上锚定。 */
   sideBySide?: boolean
+  /** 仅点右上角叉号时触发：联动关闭右侧 K 线面板；外部点击 / Esc / 切换入口不走这里。 */
+  onCloseClick?: () => void
 }
 
 const fmt = (v: number | null | undefined, digits = 2) =>
@@ -625,7 +627,7 @@ function TxDetailCard({ row, paired }: { row: FlowRow; paired: FlowRow[] }) {
  * 顶部：按现价算的累计盈亏、买入卖出汇总、价格走势图（带买卖点）
  * 下方：当前持仓（真实买入批次）+ 历史流水（倒序，连线表示配对关系）
  */
-export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRebuilt, sideBySide = false }: Props) {
+export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRebuilt, sideBySide = false, onCloseClick }: Props) {
   const { t } = useTranslation('configuration')
   const { toast } = useToast()
   const tt = (key: string, opts?: Record<string, unknown>) =>
@@ -1151,8 +1153,9 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRe
       <DialogContent
         className={`max-w-3xl ${sideBySide ? `${SIDE_DIALOG_CLASS} ${SIDE_DIALOG_MAX_WIDTH_MD_CLASS}` : ''}`}
         overlayClassName={sideBySide ? SIDE_DIALOG_OVERLAY_CLASS : undefined}
-        onPointerDownOutside={sideBySide ? guardOutsideClick : undefined}
-        onInteractOutside={sideBySide ? guardOutsideClick : undefined}
+        onPointerDownOutside={sideBySide ? handlePointerDownOutside : undefined}
+        onFocusOutside={sideBySide ? handleFocusOutside : undefined}
+        onCloseClick={onCloseClick}
       >
         <DialogHeader>
           {/* pr-9 给右上角的关闭按钮留位，否则「重算本股」会被它盖住 */}

@@ -45,15 +45,29 @@ export function isInsideKlinePanel(target: EventTarget | null | undefined): bool
   return !!(target as Element).closest('[data-stock-kline-panel]')
 }
 
+type OutsideEvent = { detail?: { originalEvent?: Event }; preventDefault: () => void }
+
 /**
- * 并排模式下弹窗的“点外部关闭”守卫。
- * 非模态弹窗默认会被任何外部点击关掉，而右侧面板属于同一个工作区，点它不应关闭弹窗。
+ * 点外部关闭：只有落在 K 线面板内才拦（面板和弹窗同属一个工作区，点图表不该关弹窗）。
+ *
+ * 其余情况**绝不能** preventDefault。取消 pointerdown 的默认行为会连带取消随后的
+ * click 兼容事件，表现为「点另一个入口时只关掉旧弹窗、新弹窗不开」，得点第二次才行。
+ * 不拦时交给 Radix 默认关闭，那次 click 会照常落到下面的按钮上。
  */
-export function guardOutsideClick(event: {
-  detail?: { originalEvent?: Event }
-  preventDefault: () => void
-}): void {
-  if (isInsideKlinePanel(event.detail?.originalEvent?.target)) event.preventDefault()
+export function handlePointerDownOutside(event: OutsideEvent): void {
+  const target = event.detail?.originalEvent?.target
+  if (isInsideKlinePanel(target)) event.preventDefault()
+}
+
+/**
+ * 焦点移出**一律不关闭**。
+ *
+ * 非模态弹窗没有焦点陷阱：面板挂载、旧弹窗卸载把焦点还给它的触发按钮，都会产生
+ * focus-outside，把刚打开的弹窗立刻关掉。真正的「点外部关闭」走 pointerdown 那条路，
+ * 所以这里全部阻止，不影响正常关闭行为。
+ */
+export function handleFocusOutside(event: { preventDefault: () => void }): void {
+  event.preventDefault()
 }
 
 type KlineInterval = '1d' | '1w' | '1m'
