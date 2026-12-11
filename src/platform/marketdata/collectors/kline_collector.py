@@ -141,6 +141,7 @@ class TechnicalIndicators:
     kdj_alignment: str | None = None  # K在D上方/下方，交叉窗口外的状态描述
     kdj_spread: float | None = None  # K-D 差值，正负表示当前多头/空头排列
     kdj_spread_trend: str | None = None  # 开口扩大/开口收缩
+    kdj_spread_reversal: str | None = None  # 开口最近 5 日局部反转：顶部反转/底部反转
     # 布林带
     boll_upper: float | None = None
     boll_mid: float | None = None
@@ -350,6 +351,44 @@ def _kdj_spread_trend(
         return "开口扩大"
     if all(b < a for a, b in zip(gaps, gaps[1:])):
         return "开口收缩"
+    return None
+
+
+def _kdj_spread_reversal(
+    k_values: list[float],
+    d_values: list[float],
+    window: int = 5,
+    min_gap: float = 5.0,
+) -> str | None:
+    """按最近五根 K/D 间距识别严格的两扩两缩 / 两缩两扩局部反转。
+
+    与 ``_hist_reversal`` 同构，但作用在 ``|K-D|`` 上：间距冲到局部高点后
+    连续收缩意味着动能衰减，触底后连续放大意味着动能重新聚集。任一相邻
+    相等都不构成反转；只要求窗口峰值足够大，不要求首末差值，否则一个
+    完整反转（首末高度接近）会被误过滤掉。
+
+    Args:
+        k_values (list[float]): K 值序列，按时间从旧到新排列。
+        d_values (list[float]): D 值序列，与 k_values 等长。
+        window (int): 参与判断的交易日数，默认 5，必须为不小于 5 的奇数。
+        min_gap (float): 窗口内峰值阈值，默认 5。
+    Returns:
+        str | None: "顶部反转"（两扩两缩）、"底部反转"（两缩两扩），不成立时为 None。
+    """
+    if window < 5 or window % 2 == 0 or len(k_values) < window or len(d_values) < window:
+        return None
+    gaps = [abs(k - d) for k, d in zip(k_values[-window:], d_values[-window:])]
+    if max(gaps) < min_gap:
+        return None
+    center = window // 2
+    expanding = all(b > a for a, b in zip(gaps[: center + 1], gaps[1 : center + 1]))
+    contracting = all(b < a for a, b in zip(gaps[center:], gaps[center + 1 :]))
+    if expanding and contracting:
+        return "顶部反转"
+    contracting_first = all(b < a for a, b in zip(gaps[: center + 1], gaps[1 : center + 1]))
+    expanding_after = all(b > a for a, b in zip(gaps[center:], gaps[center + 1 :]))
+    if contracting_first and expanding_after:
+        return "底部反转"
     return None
 
 
@@ -678,7 +717,7 @@ class KlineCollector:
         kdj_k, kdj_d, kdj_j = None, None, None
         kdj_cross, kdj_cross_days = None, None
         kdj_alignment = None
-        kdj_spread, kdj_spread_trend = None, None
+        kdj_spread, kdj_spread_trend, kdj_spread_reversal = None, None, None
         kdj_result = _calculate_kdj(klines)
         if kdj_result:
             k_list, d_list, j_list = kdj_result
@@ -687,6 +726,7 @@ class KlineCollector:
             kdj_j = j_list[-1]
             kdj_spread = kdj_k - kdj_d
             kdj_spread_trend = _kdj_spread_trend(k_list, d_list)
+            kdj_spread_reversal = _kdj_spread_reversal(k_list, d_list)
             # 与 MACD 同为事件口径，但 KDJ 只在交叉当日与次日计分
             kdj_cross, kdj_cross_days = _kdj_cross(k_list, d_list)
             kdj_alignment = "K在D上方" if kdj_k > kdj_d else "K在D下方"
@@ -786,6 +826,7 @@ class KlineCollector:
             kdj_alignment=kdj_alignment,
             kdj_spread=kdj_spread,
             kdj_spread_trend=kdj_spread_trend,
+            kdj_spread_reversal=kdj_spread_reversal,
             boll_upper=boll_upper,
             boll_mid=boll_mid,
             boll_lower=boll_lower,
@@ -923,6 +964,7 @@ class KlineCollector:
             "kdj_alignment": indicators.kdj_alignment,
             "kdj_spread": indicators.kdj_spread,
             "kdj_spread_trend": indicators.kdj_spread_trend,
+            "kdj_spread_reversal": indicators.kdj_spread_reversal,
             # 布林带
             "boll_upper": indicators.boll_upper,
             "boll_mid": indicators.boll_mid,

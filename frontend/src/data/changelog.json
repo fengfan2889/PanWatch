@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.1.2-20261211103919",
+      "released_at": "2026-12-11T10:39:19+08:00",
+      "commit": "ef1e79cef3cf53e201ae7c9571c119cf361540e7",
+      "title": "KDJ 开口反转评分与评分组文档",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "KDJ 新增开口反转评分组：最近 5 日 K/D 间距两扩两缩为顶部反转（−1）、两缩两扩为底部反转（+1），与普通开口变化互斥"
+        },
+        {
+          "module": "scoring",
+          "kind": "feat",
+          "text": "KDJ 评分按交叉事件 > 开口反转 > 开口变化的优先级计分，前后端与副图状态口径一致"
+        },
+        {
+          "module": "indicator",
+          "kind": "docs",
+          "text": "技术指标 README 的所有评分表改为评分组口径，明确各组互斥、叠加与优先级"
+        }
+      ]
+    },
+    {
       "version": "0.1.1-20261211094355",
       "released_at": "2026-12-11T09:43:55+08:00",
       "commit": "7b5d16d3168bb4a580a3fa152f7a31263eba46dc",

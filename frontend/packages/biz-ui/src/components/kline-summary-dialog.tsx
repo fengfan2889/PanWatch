@@ -35,6 +35,7 @@ export interface KlineSummaryData {
   kdj_alignment?: string | null
   kdj_spread?: number | null
   kdj_spread_trend?: '开口扩大' | '开口收缩' | null
+  kdj_spread_reversal?: '顶部反转' | '底部反转' | null
   volume_ratio?: number | null
   volume_trend?: string
   boll_upper?: number | null

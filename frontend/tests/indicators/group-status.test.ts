@@ -7,6 +7,7 @@ import {
   interpretBollStatus,
   interpretBollTrend,
   interpretKdjSpread,
+  interpretKdjSpreadReversal,
   interpretKdjStatus,
   interpretMacdHistReversal,
   interpretMacdHistTrend,
@@ -96,6 +97,18 @@ describe('indicator group status', () => {
     // 收敛到间距 2 仍算收缩：阈值看窗口峰值与整体变化，而非最新间距
     expect(interpretKdjSpread([72, 68, 64], [50, 60, 62])).toEqual({ key: 'spreadContract', sign: 1 })
     expect(interpretKdjSpread([50, 51, 52], [50, 50, 50])).toBeNull()
+  })
+
+  it('detects KDJ spread reversal with strict two-by-two gaps', () => {
+    const d = [50, 50, 50, 50, 50]
+    expect(interpretKdjSpreadReversal([52, 54, 60, 57, 54], d)).toEqual({ key: 'kdjSpreadTopReversal' })
+    expect(interpretKdjSpreadReversal([60, 57, 54, 57, 60], d)).toEqual({ key: 'kdjSpreadBottomReversal' })
+    // 空头排列同样按 |K-D| 判断
+    expect(interpretKdjSpreadReversal([48, 46, 40, 43, 46], d)).toEqual({ key: 'kdjSpreadTopReversal' })
+    // 相邻相等、峰值不足、历史不够都不成立
+    expect(interpretKdjSpreadReversal([52, 54, 60, 60, 54], d)).toBeNull()
+    expect(interpretKdjSpreadReversal([51, 52, 54, 53, 52], d)).toBeNull()
+    expect(interpretKdjSpreadReversal([52, 54, 60, 57], d.slice(0, 4))).toBeNull()
   })
 
   it('defines BOLL trend only when middle band slope and price agree', () => {

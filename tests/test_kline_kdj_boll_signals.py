@@ -11,6 +11,7 @@ from src.platform.marketdata.collectors.kline_collector import (
     _boll_trend,
     _detect_cross_within_window,
     _kdj_cross,
+    _kdj_spread_reversal,
     _kdj_spread_trend,
 )
 from src.platform.marketdata.models import MarketCode
@@ -30,6 +31,25 @@ def test_kdj_spread_ignores_noise_and_non_monotonic_gaps() -> None:
     assert _kdj_spread_trend([50.5, 51.0, 51.5, 52.0], [50.0, 50.0, 50.0, 50.0]) is None
     assert _kdj_spread_trend([60.0, 70.0, 62.0, 72.0], [50.0, 50.0, 50.0, 50.0]) is None
     assert _kdj_spread_trend([60.0], [50.0]) is None
+
+
+def test_kdj_spread_reversal_detects_strict_two_by_two() -> None:
+    """间距两扩两缩为顶部反转，两缩两扩为底部反转。"""
+    d = [50.0] * 5
+    assert _kdj_spread_reversal([52.0, 54.0, 60.0, 57.0, 54.0], d) == "顶部反转"
+    assert _kdj_spread_reversal([60.0, 57.0, 54.0, 57.0, 60.0], d) == "底部反转"
+    # 交叉方向由 |K-D| 决定，空头排列同样成立
+    assert _kdj_spread_reversal([48.0, 46.0, 40.0, 43.0, 46.0], d) == "顶部反转"
+
+
+def test_kdj_spread_reversal_ignores_equal_and_weak_gaps() -> None:
+    """相邻相等、峰值不足或历史不够都不算反转。"""
+    d = [50.0] * 5
+    equal_peak = [52.0, 54.0, 60.0, 60.0, 54.0]
+    weak_gaps = [51.0, 52.0, 54.0, 53.0, 52.0]
+    assert _kdj_spread_reversal(equal_peak, d) is None
+    assert _kdj_spread_reversal(weak_gaps, d) is None
+    assert _kdj_spread_reversal([52.0, 54.0, 60.0, 57.0], d[:4]) is None
 
 
 def test_boll_trend_uses_middle_band_slope_and_close_position() -> None:
@@ -54,6 +74,7 @@ def test_summary_exposes_kdj_spread_and_boll_trend(
         kdj_d=60.0,
         kdj_spread=10.0,
         kdj_spread_trend="开口扩大",
+        kdj_spread_reversal="顶部反转",
         boll_trend="上行趋势",
     )
     collector = KlineCollector(MarketCode.CN)
@@ -64,6 +85,7 @@ def test_summary_exposes_kdj_spread_and_boll_trend(
 
     assert summary["kdj_spread"] == 10.0
     assert summary["kdj_spread_trend"] == "开口扩大"
+    assert summary["kdj_spread_reversal"] == "顶部反转"
     assert summary["boll_trend"] == "上行趋势"
 
 

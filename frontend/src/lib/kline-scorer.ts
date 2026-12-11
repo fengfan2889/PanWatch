@@ -80,6 +80,12 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     addItem('kdjGolden', 1, 'kdjGolden')
   } else if (s.kdj_cross === '死叉') {
     addItem('kdjDeath', -1, 'kdjDeath')
+  } else if (s.kdj_spread_reversal === '顶部反转') {
+    // 开口冲高后连续收缩＝动能衰减，触底后连续放大＝动能重新聚集；
+    // 与开口扩大/收缩互斥，避免同一段形态重复计分
+    addItem('kdjSpreadTopReversal', -1, 'kdjTopReversal')
+  } else if (s.kdj_spread_reversal === '底部反转') {
+    addItem('kdjSpreadBottomReversal', 1, 'kdjBottomReversal')
   } else if (s.kdj_spread_trend && typeof s.kdj_spread === 'number') {
     const bullish = s.kdj_spread >= 0
     if (s.kdj_spread_trend === '开口扩大') {

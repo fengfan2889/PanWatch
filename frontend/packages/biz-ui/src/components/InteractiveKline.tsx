@@ -356,6 +356,25 @@ export function interpretKdjSpread(
   return null
 }
 
+/** K/D 间距最近 5 日的严格两扩两缩 / 两缩两扩，同后端 _kdj_spread_reversal。 */
+export function interpretKdjSpreadReversal(
+  kValues: Array<number | null>,
+  dValues: Array<number | null>,
+  minGap = 5,
+): { key: 'kdjSpreadTopReversal' | 'kdjSpreadBottomReversal' } | null {
+  if (kValues.length < 5 || dValues.length < 5) return null
+  const kTrail = kValues.slice(-5)
+  const dTrail = dValues.slice(-5)
+  if (kTrail.some(v => v == null) || dTrail.some(v => v == null)) return null
+  const gaps = kTrail.map((k, i) => Math.abs((k as number) - (dTrail[i] as number)))
+  // 只要求峰值足够大：完整反转的首末高度可能接近，不能像 spread_trend 那样卡首末差值
+  if (Math.max(...gaps) < minGap) return null
+  const [a, b, c, d, e] = gaps
+  if (b > a && c > b && d < c && e < d) return { key: 'kdjSpreadTopReversal' }
+  if (b < a && c < b && d > c && e > d) return { key: 'kdjSpreadBottomReversal' }
+  return null
+}
+
 export type KlineMarker = {
   date: string
   time: BusinessDay
@@ -769,6 +788,7 @@ export default function InteractiveKline(props: {
     if (i < 0) return { macd: null, rsi: null, kdj: null, boll: null }
     const histTrail = series.macd.hist.slice(Math.max(0, i - 4), i + 1)
     const kdjStatus = interpretKdjStatus(series.kdj.k, series.kdj.d, series.kdj.j)
+    const kdjSpreadReversal = interpretKdjSpreadReversal(series.kdj.k, series.kdj.d)
     const kdjSpread = interpretKdjSpread(series.kdj.k, series.kdj.d)
     const close = series.klines[i].close
     const upper = series.boll.upper[i]
@@ -788,7 +808,7 @@ export default function InteractiveKline(props: {
       kdj: kdjStatus ? {
         key: kdjStatus.key,
         // 后端把开口变化单列；没有超买超卖时补上，避免信息丢失
-        extra: kdjStatus.extra ?? (kdjSpread ? kdjSpread.key : null),
+        extra: kdjStatus.extra ?? (kdjSpreadReversal ? kdjSpreadReversal.key : kdjSpread ? kdjSpread.key : null),
         days: kdjStatus.days,
       } : null,
       boll: bollKey ? { key: bollKey, extra: interpretBollTrend(series.ma20, close) } : null,

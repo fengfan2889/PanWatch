@@ -50,6 +50,19 @@ describe('kline scorer 权重表', () => {
     expect(both.evidence).toHaveLength(1)
   })
 
+  it('KDJ 开口反转：顶部 −1、底部 +1，且优先于普通开口变化', () => {
+    expect(deltaOf({ kdj_spread_reversal: '顶部反转' }, 'kdjSpreadTopReversal')).toBe(-1)
+    expect(deltaOf({ kdj_spread_reversal: '底部反转' }, 'kdjSpreadBottomReversal')).toBe(1)
+    // 反转与开口变化互斥，避免同一段形态重复计分
+    const both = score({ kdj_spread_reversal: '顶部反转', kdj_spread: -6, kdj_spread_trend: '开口扩大' })
+    expect(both.score).toBe(-1)
+    expect(both.evidence).toHaveLength(1)
+    // 交叉仍是最优先的一组
+    const cross = score({ kdj_cross: '金叉', kdj_spread_reversal: '顶部反转' })
+    expect(cross.score).toBe(1)
+    expect(cross.evidence).toHaveLength(1)
+  })
+
   it('KDJ 开口：多头扩大 +1、空头扩大 −1、多头收缩 −1、空头收缩 +1', () => {
     expect(deltaOf({ kdj_spread: 6.3, kdj_spread_trend: '开口扩大' }, 'kdjSpreadExpandBull')).toBe(1)
     expect(deltaOf({ kdj_spread: -6.3, kdj_spread_trend: '开口扩大' }, 'kdjSpreadExpandBear')).toBe(-1)
