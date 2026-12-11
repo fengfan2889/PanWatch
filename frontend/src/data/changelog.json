@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.1.4-20261211110251",
+      "released_at": "2026-12-11T11:02:51+08:00",
+      "commit": "c4577b20cc9f902625aac9d53adbd10294a64de1",
+      "title": "MACD/KDJ 评分组互斥与优先级",
+      "items": [
+        {
+          "module": "scoring",
+          "kind": "fix",
+          "text": "MACD 三组同一天只取一组：交叉事件 > 柱体方向 > 柱体反转，取消金叉与柱体叠加"
+        },
+        {
+          "module": "scoring",
+          "kind": "fix",
+          "text": "KDJ 三组同样互斥，优先级改为交叉事件 > 开口变化 > 开口反转"
+        },
+        {
+          "module": "scoring",
+          "kind": "docs",
+          "text": "同步更新中英文评分规则文案与技术指标 README 的 MACD/KDJ 评分组"
+        }
+      ]
+    },
+    {
       "version": "0.1.3-20261211104505",
       "released_at": "2026-12-11T10:45:05+08:00",
       "commit": "9dee6e32e4e22ed2b97e3a8347d2ebd81b1e8577",

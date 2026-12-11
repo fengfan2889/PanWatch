@@ -42,21 +42,17 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     addItem('trendMixed')
   }
 
-  // MACD
+  // MACD：三组互斥，优先级 交叉事件 > 柱体方向 > 柱体反转
   if (s.macd_status?.includes('金叉')) {
     addItem('macdGolden', 2, 'macdGolden')
-  }
-  if (s.macd_status?.includes('死叉')) {
+  } else if (s.macd_status?.includes('死叉')) {
     addItem('macdDeath', -2, 'macdDeath')
-  }
-  // MACD柱体按方向评分：负值区上行仍加分，正值区下行仍减分
-  if (s.macd_hist_trend === '上行') {
+  } else if (s.macd_hist_trend === '上行') {
     addItem('macdHistUp', 1)
   } else if (s.macd_hist_trend === '下行') {
     addItem('macdHistDown', -1)
-  }
-  // 上行反转是见顶回落，下行反转是见底回升
-  if (s.macd_hist_reversal === '上行反转') {
+  // 上行反转是见顶回落，下行反转是见底回升；只有没有明确柱体方向时才用反转
+  } else if (s.macd_hist_reversal === '上行反转') {
     addItem('macdHistReversalUp', -1)
   } else if (s.macd_hist_reversal === '下行反转') {
     addItem('macdHistReversalDown', 1)
@@ -75,17 +71,12 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     addItem('rsiNeutral')
   }
 
-  // KDJ：只有交叉当日与次日才算金叉/死叉（后端窗口 1 日），否则再看开口变化，避免陈旧交叉重复计分
+  // KDJ：三组互斥，优先级 交叉事件 > 开口变化 > 开口反转；
+  // 交叉只在当日与次日有效（后端窗口 1 日），避免陈旧交叉重复计分
   if (s.kdj_cross === '金叉') {
     addItem('kdjGolden', 1, 'kdjGolden')
   } else if (s.kdj_cross === '死叉') {
     addItem('kdjDeath', -1, 'kdjDeath')
-  } else if (s.kdj_spread_reversal === '顶部反转') {
-    // 开口冲高后连续收缩＝动能衰减，触底后连续放大＝动能重新聚集；
-    // 与开口扩大/收缩互斥，避免同一段形态重复计分
-    addItem('kdjSpreadTopReversal', -1, 'kdjTopReversal')
-  } else if (s.kdj_spread_reversal === '底部反转') {
-    addItem('kdjSpreadBottomReversal', 1, 'kdjBottomReversal')
   } else if (s.kdj_spread_trend && typeof s.kdj_spread === 'number') {
     const bullish = s.kdj_spread >= 0
     if (s.kdj_spread_trend === '开口扩大') {
@@ -93,6 +84,11 @@ export function buildKlineSuggestion(s: KlineSummaryData, holding: boolean | und
     } else {
       addItem(bullish ? 'kdjSpreadContractBull' : 'kdjSpreadContractBear', bullish ? -1 : 1)
     }
+  } else if (s.kdj_spread_reversal === '顶部反转') {
+    // 开口冲高后连续收缩＝动能衰减，触底后连续放大＝动能重新聚集
+    addItem('kdjSpreadTopReversal', -1, 'kdjTopReversal')
+  } else if (s.kdj_spread_reversal === '底部反转') {
+    addItem('kdjSpreadBottomReversal', 1, 'kdjBottomReversal')
   }
 
   // BOLL：突破/跌破优先，通道内再按中轨趋势计分，避免重复。

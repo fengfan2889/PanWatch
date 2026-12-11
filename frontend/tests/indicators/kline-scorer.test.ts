@@ -21,7 +21,7 @@ describe('kline scorer 权重表', () => {
     expect(deltaOf({ trend: '均线交织' }, 'trendMixed')).toBe(0)
   })
 
-  it('MACD：金叉 +2、死叉 −2，柱体方向与反转各自独立计分', () => {
+  it('MACD：金叉 +2、死叉 −2，三组互斥且优先级 交叉 > 柱体方向 > 反转', () => {
     expect(deltaOf({ macd_status: '金叉' }, 'macdGolden')).toBe(2)
     expect(deltaOf({ macd_status: '死叉' }, 'macdDeath')).toBe(-2)
     expect(deltaOf({ macd_hist_trend: '上行' }, 'macdHistUp')).toBe(1)
@@ -29,8 +29,14 @@ describe('kline scorer 权重表', () => {
     // 上行反转是见顶回落、下行反转是见底回升，符号与柱体方向相反
     expect(deltaOf({ macd_hist_reversal: '上行反转' }, 'macdHistReversalUp')).toBe(-1)
     expect(deltaOf({ macd_hist_reversal: '下行反转' }, 'macdHistReversalDown')).toBe(1)
-    // 交叉与柱体可以叠加：金叉当日柱体通常也在上行
-    expect(score({ macd_status: '金叉', macd_hist_trend: '上行' }).score).toBe(3)
+    // 交叉压倒柱体方向与反转
+    const cross = score({ macd_status: '金叉', macd_hist_trend: '上行', macd_hist_reversal: '下行反转' })
+    expect(cross.score).toBe(2)
+    expect(cross.evidence).toHaveLength(1)
+    // 无交叉时柱体方向压倒反转
+    const trend = score({ macd_hist_trend: '上行', macd_hist_reversal: '下行反转' })
+    expect(trend.score).toBe(1)
+    expect(trend.evidence).toHaveLength(1)
   })
 
   it('RSI：超卖 +1、偏强 +1、超买 −1、偏弱 −1、中性 0 分', () => {
@@ -50,12 +56,12 @@ describe('kline scorer 权重表', () => {
     expect(both.evidence).toHaveLength(1)
   })
 
-  it('KDJ 开口反转：顶部 −1、底部 +1，且优先于普通开口变化', () => {
+  it('KDJ 开口反转：顶部 −1、底部 +1，优先级低于开口变化', () => {
     expect(deltaOf({ kdj_spread_reversal: '顶部反转' }, 'kdjSpreadTopReversal')).toBe(-1)
     expect(deltaOf({ kdj_spread_reversal: '底部反转' }, 'kdjSpreadBottomReversal')).toBe(1)
-    // 反转与开口变化互斥，避免同一段形态重复计分
-    const both = score({ kdj_spread_reversal: '顶部反转', kdj_spread: -6, kdj_spread_trend: '开口扩大' })
-    expect(both.score).toBe(-1)
+    // 开口变化压倒反转，避免同一段形态重复计分
+    const both = score({ kdj_spread_reversal: '顶部反转', kdj_spread: 6, kdj_spread_trend: '开口扩大' })
+    expect(both.score).toBe(1)
     expect(both.evidence).toHaveLength(1)
     // 交叉仍是最优先的一组
     const cross = score({ kdj_cross: '金叉', kdj_spread_reversal: '顶部反转' })
@@ -112,7 +118,7 @@ describe('kline scorer 权重表', () => {
       resistance: 10.3,
     })
     expect(s.score).toBe(s.evidence.reduce((sum, item) => sum + item.delta, 0))
-    expect(s.score).toBe(2 + 2 + 1 + 1 + 1 - 1 - 1 + 1 + 1 - 1)
+    expect(s.score).toBe(4)
   })
 })
 
