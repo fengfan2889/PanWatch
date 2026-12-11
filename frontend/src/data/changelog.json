@@ -1,0 +1,65 @@
+{
+  "releases": [
+    {
+      "version": "0.1.1-20261211094355",
+      "released_at": "2026-12-11T09:43:55+08:00",
+      "commit": "7b5d16d3168bb4a580a3fa152f7a31263eba46dc",
+      "title": "版本号自动递增与更新说明",
+      "items": [
+        {
+          "module": "version",
+          "kind": "feat",
+          "text": "每次部署自动递增版本号，格式为 0.1.1-20261211094355（语义化版本 + 构建时间戳）"
+        }
+      ]
+    },
+    {
+      "version": "0.1.0-20261211093937",
+      "released_at": "2026-12-11T09:39:37+08:00",
+      "commit": "56adef8",
+      "title": "指标模块与 K 线面板",
+      "items": [
+        {
+          "module": "kline",
+          "kind": "feat",
+          "text": "股票页新增右侧 K 线面板，技术指标、评分、摘要三类弹窗可与图表并排显示"
+        },
+        {
+          "module": "kline",
+          "kind": "feat",
+          "text": "MACD、KDJ、RSI、BOLL 四个副图在交叉点标注箭头，标签显示交叉距今几根 K 线，如「金叉(3)」"
+        },
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "KDJ 金叉/死叉改为只在交叉当日与次日计分，第三日起退回 K/D 相对位置，避免陈旧交叉长期挂账"
+        },
+        {
+          "module": "indicator",
+          "kind": "fix",
+          "text": "BOLL 突破上轨、跌破下轨改按均值回归方向计分（过热减分、超卖加分），与 RSI、支撑压力同向"
+        },
+        {
+          "module": "indicator",
+          "kind": "fix",
+          "text": "MACD 柱体改为 (DIF−DEA)×2，与后端同口径；副图高度与上下留白对齐"
+        },
+        {
+          "module": "scoring",
+          "kind": "refactor",
+          "text": "评分只保留 kline-scorer 一处实现，删除摘要弹窗里的重复累加，弹窗、徽章、个股洞察、雷达排序同源"
+        },
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "关注列表支持列头过滤与排序"
+        },
+        {
+          "module": "deploy",
+          "kind": "chore",
+          "text": "静态资源改用 rsync --delete 同步，避免历史 hash 文件永久堆积"
+        }
+      ]
+    }
+  ]
+}

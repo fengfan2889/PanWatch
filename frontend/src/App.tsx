@@ -7,6 +7,7 @@ import { fetchAPI, isAuthenticated } from '@panwatch/api/client'
 import LogsModal from '@panwatch/biz-ui/components/logs-modal'
 import AmbientBackground from '@panwatch/biz-ui/components/AmbientBackground'
 import AccountMenu from '@/components/AccountMenu'
+import VersionBadge from '@/components/version-badge'
 import { GuidedTourProvider } from '@/components/onboarding/GuidedTour'
 import AssistantOpenBridge from '@/components/AssistantOpenBridge'
 import SelfCheckModal from '@/components/SelfCheckModal'
@@ -158,14 +159,16 @@ function App() {
       <div className="sticky top-0 z-50 shrink-0 px-4 md:px-6 pt-3 md:pt-4 pb-2 hidden md:block">
         <header className="card px-4 md:px-5">
           <div className="h-14 flex items-center justify-between">
-            {/* Logo */}
-            <NavLink to="/" className="flex items-center gap-2.5 group">
-              <div className="w-8 h-8 rounded-2xl bg-gradient-to-br from-primary to-primary/70 flex items-center justify-center shadow-sm">
-                <TrendingUp className="w-4 h-4 text-white" />
-              </div>
-              <span className="text-[15px] font-bold text-foreground">PanWatch</span>
-              {version && <span className="text-[11px] text-muted-foreground/60 font-normal">v{version}</span>}
-            </NavLink>
+            {/* Logo + 版本：版本号点开是更新说明，放在链接外避免点击互相干扰 */}
+            <div className="flex items-center gap-2.5">
+              <NavLink to="/" className="flex items-center gap-2.5 group">
+                <div className="w-8 h-8 rounded-2xl bg-gradient-to-br from-primary to-primary/70 flex items-center justify-center shadow-sm">
+                  <TrendingUp className="w-4 h-4 text-white" />
+                </div>
+                <span className="text-[15px] font-bold text-foreground">PanWatch</span>
+              </NavLink>
+              {version && <VersionBadge version={version} className="text-[11px] text-muted-foreground/60" />}
+            </div>
 
             {/* Nav Links */}
             <nav className="flex items-center gap-1">
@@ -233,13 +236,15 @@ function App() {
       <div className="sticky top-0 z-50 shrink-0 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 md:hidden">
         <header className="card px-4">
           <div className="h-12 flex items-center justify-between">
-            <NavLink to="/" className="flex shrink-0 items-center gap-2 group">
-              <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-primary to-primary/70 flex items-center justify-center shadow-sm">
-                <TrendingUp className="w-3.5 h-3.5 text-white" />
-              </div>
-              <span className="text-[14px] font-bold text-foreground">PanWatch</span>
-              {version && <span className="text-[10px] text-muted-foreground/60 font-normal">v{version}</span>}
-            </NavLink>
+            <div className="flex shrink-0 items-center gap-2">
+              <NavLink to="/" className="flex shrink-0 items-center gap-2 group">
+                <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-primary to-primary/70 flex items-center justify-center shadow-sm">
+                  <TrendingUp className="w-3.5 h-3.5 text-white" />
+                </div>
+                <span className="text-[14px] font-bold text-foreground">PanWatch</span>
+              </NavLink>
+              {version && <VersionBadge version={version} className="text-[10px] text-muted-foreground/60" />}
+            </div>
             <div className="flex shrink-0 items-center gap-1.5 px-1.5 py-1 rounded-2xl bg-accent/20 border border-border/40">
               <NotificationBell mobile />
               <button

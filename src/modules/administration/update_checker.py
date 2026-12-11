@@ -25,9 +25,22 @@ def _normalize(version: str | None) -> str:
     return str(version or "").strip().lstrip("vV")
 
 
+# 本项目的 VERSION 形如 0.1.0-20261211093937，末尾是构建时间戳。
+# 只放宽这一种后缀：任意 pre-release 字符串若也放行，会把 "0.2.0-beta" 这类
+# 不可比版本当成正式版，反而让升级判断失真。
+_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-\d{14})?$")
+
+
 def _parse_semver(version: str | None) -> tuple[int, int, int] | None:
-    v = _normalize(version)
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", v)
+    """解析版本号，忽略构建时间戳后缀。
+
+    Args:
+        version: 形如 ``0.1.0`` 或 ``0.1.0-20261211093937`` 的版本串。
+
+    Returns:
+        ``(major, minor, patch)``；格式不合法时返回 None。
+    """
+    m = _SEMVER_RE.match(_normalize(version))
     if not m:
         return None
     return int(m.group(1)), int(m.group(2)), int(m.group(3))

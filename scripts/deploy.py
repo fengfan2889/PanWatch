@@ -9,11 +9,14 @@
     python scripts/deploy.py --data           # 额外把本机数据库快照传过去（覆盖服务器数据）
     python scripts/deploy.py --skip-pip       # 跳过 Python 依赖安装
     python scripts/deploy.py --skip-web       # 跳过前端安装和构建
+    python scripts/deploy.py --bump minor     # 递增次版本号（默认 patch），并补更新说明
+    python scripts/deploy.py --no-bump        # 不递增版本号（仅重发同一版本）
     python scripts/deploy.py --check          # 只检查服务器环境与服务状态
     python scripts/deploy.py --logs           # 查看服务日志
 
-部署内容：源码上传 → Python 虚拟环境/依赖 → 前端构建 → static 静态资源
+部署内容：递增版本号 → 源码上传 → Python 虚拟环境/依赖 → 前端构建 → static 静态资源
 → systemd 服务 → 启动并健康检查。监听端口取配置里的 port（默认 27292），前端和 API 同源。
+部署失败时会回滚 VERSION 与更新说明，不留一个「已声明但从未上线」的版本号。
 """
 
 from __future__ import annotations
@@ -34,6 +37,9 @@ try:
 except ImportError:
     print("缺少 paramiko，请先执行: .venv\\Scripts\\python.exe -m pip install paramiko", file=sys.stderr)
     sys.exit(2)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release  # noqa: E402  同目录脚本，不做成包，直接按文件路径导入
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(__file__).with_name("deploy.json")
@@ -231,13 +237,45 @@ def do_logs(cfg: dict[str, Any]) -> None:
         cli.close()
 
 
+def snapshot_release() -> dict[str, str | None]:
+    """记录版本相关文件的内容，供部署失败时回滚。
+
+    Returns:
+        路径字符串到文件内容的映射；文件不存在时值为 None。
+    """
+    paths = (release.VERSION_FILE, release.CHANGELOG_JSON, release.CHANGELOG_MD)
+    return {
+        str(path): path.read_text(encoding="utf-8") if path.is_file() else None
+        for path in paths
+    }
+
+
+def restore_release(snapshot: dict[str, str | None]) -> None:
+    """把版本相关文件恢复成部署前的内容。
+
+    时间戳版本号一旦写进 VERSION，失败重试会再生成一个新号，
+    旧号就成了「声明过但从未上线」的空版本，所以失败必须回滚。
+    """
+    for name, content in snapshot.items():
+        path = Path(name)
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(content, encoding="utf-8")
+
+
 def do_deploy(cfg: dict[str, Any], args: argparse.Namespace) -> None:
     cli = connect(cfg)
     d = cfg["remote_dir"].rstrip("/")
     tmp_db = None
     tar = None
+    release_snapshot: dict[str, str | None] | None = None
     try:
         print(f"=== 连接 {cfg['host']} ===")
+
+        if not args.no_bump:
+            release_snapshot = snapshot_release()
+            print(f"\n=== 版本 ===\n{release.bump_version(args.bump)}")
 
         tar = make_tarball()
         upload(cli, tar, REMOTE_TAR)
@@ -304,6 +342,11 @@ def do_deploy(cfg: dict[str, Any], args: argparse.Namespace) -> None:
         if "health=000" in out or "health=" not in out:
             print("警告：健康检查未拿到 HTTP 响应，请查看日志（--logs）")
         print(f"\n部署完成: http://{cfg['host']}:{port}{cfg['base_path']}/")
+    except Exception:
+        if release_snapshot is not None:
+            restore_release(release_snapshot)
+            print("\n部署失败，已回滚 VERSION 与更新说明", file=sys.stderr)
+        raise
     finally:
         cli.close()
         for p in (tar, tmp_db):
@@ -316,6 +359,13 @@ def main() -> int:
     p.add_argument("--data", action="store_true", help="同时上传本机数据库快照（覆盖服务器数据）")
     p.add_argument("--skip-pip", action="store_true", help="跳过 Python 依赖安装")
     p.add_argument("--skip-web", action="store_true", help="跳过前端安装与构建")
+    p.add_argument(
+        "--bump",
+        choices=["patch", "minor", "major"],
+        default="patch",
+        help="递增版本号的方式（默认 patch）",
+    )
+    p.add_argument("--no-bump", action="store_true", help="不递增版本号，仅重发当前版本")
     p.add_argument("--check", action="store_true", help="只检查服务器环境与服务状态")
     p.add_argument("--logs", action="store_true", help="查看服务日志")
     args = p.parse_args()

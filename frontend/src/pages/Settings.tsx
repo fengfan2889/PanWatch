@@ -5,6 +5,7 @@ import { fetchAPI, type AIService, type AIModel, type NotifyChannel } from '@pan
 import { useAvatar, saveAvatar, fileToAvatarDataUrl } from '@/hooks/use-avatar'
 import { buildTemplateImportFeedback, type TemplateImportSummary } from '@/lib/template-import-feedback'
 import PatSection from '@/components/PatSection'
+import VersionBadge from '@/components/version-badge'
 import { useGuidedTour } from '@/components/onboarding/GuidedTour'
 import { UserAvatar } from '@/components/UserAvatar'
 import { Input } from '@panwatch/base-ui/components/ui/input'
@@ -1440,10 +1441,11 @@ export default function SettingsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Version Footer */}
+      {/* Version Footer：点版本号看更新说明 */}
       {version && (
-        <div className="mt-8 text-center text-[11px] text-muted-foreground/60">
-          PanWatch v{version}
+        <div className="mt-8 flex items-center justify-center gap-1 text-[11px] text-muted-foreground/60">
+          <span>PanWatch</span>
+          <VersionBadge version={version} />
         </div>
       )}
     </div>
