@@ -15,6 +15,7 @@ import { loadSort, nextSort, saveSort } from '@/lib/persisted-sort'
 import { computeColumnStatsMap, countActiveFilters, filterArchiveRows, filterRows, mergeColumnFilter, type ArchiveFilters, type ColumnFilter, type ColumnStats } from '@/lib/live-trading-filters'
 import { ColumnFilterButton, type ColumnFilterKind } from '@/components/portfolio/ColumnFilterButton'
 import { FilterSummary } from '@/components/portfolio/FilterSummary'
+import { TablePagination, DEFAULT_PAGE_SIZE } from '@/components/table-pagination'
 import { sortRowsBy, type RowSort } from '@/lib/sort-rows'
 import { marketSignTextClass } from '@/lib/market-colors'
 import { matchFlow, type TradeFlowTx } from '@/lib/trade-flow'
@@ -244,7 +245,7 @@ export default function LiveTradingPage() {
   const [tab, setTab] = useState<'positions' | 'transactions' | 'trades' | 'alerts' | 'accounts'>('positions')
   // 明细交易记录 Tab：股票过滤 + 后端分页
   const [txPage, setTxPage] = useState(0)
-  const [txPageSize] = useState(20)
+  const [txPageSize, setTxPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
   const [txSymbol, setTxSymbol] = useState('')
   // 顶部股票下拉：可输入搜索候选；与行内过滤按钮共享 txSymbol，选择/点按钮都会同步
   const [txPickerOpen, setTxPickerOpen] = useState(false)
@@ -1390,14 +1391,18 @@ export default function LiveTradingPage() {
               </table>
             </div>
           )}
-          {!txSymbol && txTotal > txPageSize && (
-            <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-              <span>第 {txPage + 1} / {Math.ceil(txTotal / txPageSize)} 页</span>
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" className="h-7" disabled={txPage === 0 || txLoading} onClick={() => setTxPage(p => p - 1)}>上一页</Button>
-                <Button variant="outline" size="sm" className="h-7" disabled={(txPage + 1) * txPageSize >= txTotal || txLoading} onClick={() => setTxPage(p => p + 1)}>下一页</Button>
-              </div>
-            </div>
+          {!txSymbol && (
+            <TablePagination
+              page={txPage}
+              pageSize={txPageSize}
+              total={txTotal}
+              disabled={txLoading}
+              onPageChange={setTxPage}
+              onPageSizeChange={size => {
+                setTxPageSize(size)
+                setTxPage(0)
+              }}
+            />
           )}
         </div>
       )}

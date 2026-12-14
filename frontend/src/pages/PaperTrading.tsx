@@ -17,6 +17,7 @@ import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import { useTranslation } from 'react-i18next'
+import { TablePagination, DEFAULT_PAGE_SIZE } from '@/components/table-pagination'
 import { useMarketColors } from '@/hooks/use-market-colors'
 import { marketColorWithAlpha, marketDirection, marketSignTextClass } from '@/lib/market-colors'
 
@@ -124,7 +125,7 @@ export default function PaperTradingPage() {
   const [loading, setLoading] = useState(true)
   const [scanning, setScanning] = useState(false)
   const [tradesPage, setTradesPage] = useState(0)
-  const tradesPageSize = 20
+  const [tradesPageSize, setTradesPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
 
   // 市场视图（分段单选，切换即按该市场口径刷新统计）
   const [marketView, setMarketView] = useState<MarketView>('ALL')
@@ -184,7 +185,7 @@ export default function PaperTradingPage() {
       setTradesTotal(data.total)
     }).catch(() => { if (!cancelled) toast(message('loadFailed'), 'error') })
     return () => { cancelled = true }
-  }, [marketView, tradesPage, refreshVersion])
+  }, [marketView, tradesPage, tradesPageSize, refreshVersion])
 
   const handleToggle = async () => {
     if (!account) return
@@ -340,7 +341,6 @@ export default function PaperTradingPage() {
     })
   }
 
-  const totalPages = Math.ceil(tradesTotal / tradesPageSize)
   const ratioSum = (Number(cfgRatios.CN) || 0) + (Number(cfgRatios.HK) || 0) + (Number(cfgRatios.US) || 0)
 
   return (
@@ -674,29 +674,24 @@ export default function PaperTradingPage() {
                   </tbody>
                 </table>
               </div>
-              {totalPages > 1 && (
-                <div className="flex items-center justify-center gap-2 mt-3">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={tradesPage === 0}
-                    onClick={() => setTradesPage(p => Math.max(0, p - 1))}
-                  >
-                    {tr('previous')}
-                  </Button>
-                  <span className="text-xs text-muted-foreground">
-                    {tradesPage + 1} / {totalPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={tradesPage >= totalPages - 1}
-                    onClick={() => setTradesPage(p => p + 1)}
-                  >
-                    {tr('next')}
-                  </Button>
-                </div>
-              )}
+              <TablePagination
+                page={tradesPage}
+                pageSize={tradesPageSize}
+                total={tradesTotal}
+                onPageChange={setTradesPage}
+                onPageSizeChange={size => {
+                  setTradesPageSize(size)
+                  setTradesPage(0)
+                }}
+                labels={{
+                  first: tr('first'),
+                  previous: tr('previous'),
+                  next: tr('next'),
+                  last: tr('last'),
+                  rowsPerPage: tr('rowsPerPage'),
+                }}
+                formatPage={(current, pages) => `${current} / ${pages}`}
+              />
             </>
           )}
         </DialogContent>

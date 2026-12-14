@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchAPI } from '@panwatch/api/client'
@@ -46,6 +46,7 @@ function mockApi() {
     if (path.startsWith('/live-trading/transactions')) {
       const url = new URL(`http://x${path}`)
       const offset = Number(url.searchParams.get('offset') || 0)
+      const limit = Number(url.searchParams.get('limit') || 1000)
       const symbol = url.searchParams.get('symbol')
       const all = [
         tx(1, '600519', 'buy', '2026-01-01 10:00:00'),
@@ -53,14 +54,14 @@ function mockApi() {
         tx(3, '000001', 'buy', '2026-01-03 10:00:00'),
       ]
       const filtered = symbol ? all.filter(t => t.stock_symbol === symbol) : all
-      // 全量请求（loadData 统计 / 过滤态不分页）不带 offset 切片；
-      // 分页请求按 offset + 20 切片
+      // 全量请求（loadData 统计 / 过滤态不分页）不切片；
+      // 分页请求按 URL 里的 limit 与 offset 切片
       const full = path.includes('limit=100000')
       return {
         total: filtered.length,
-        limit: full ? 100000 : 20,
+        limit: full ? 100000 : limit,
         offset,
-        transactions: full ? filtered : filtered.slice(offset, offset + 20),
+        transactions: full ? filtered : filtered.slice(offset, offset + limit),
       }
     }
     return []
@@ -136,16 +137,17 @@ describe('实操盘明细交易记录 Tab', () => {
     expect(screen.getByRole('button', { name: '选择股票过滤' }).textContent).toContain('600519')
   })
 
-  it('分页：总条数超过页大小时显示页码，下一页带正确 offset 请求', async () => {
+  it('分页：最小每页 100 行，首页/末页与下一页携带正确 offset', async () => {
     mockApi()
-    // 造 25 条流水：第一页 20 条，第二页 5 条
-    const many = Array.from({ length: 25 }, (_, i) => tx(i + 1, '600519', 'buy', `2026-01-${String((i % 28) + 1).padStart(2, '0')} 10:00:00`))
+    // 造 101 条流水：选到 100 行/页后，第一页 100 条、第二页 1 条
+    const many = Array.from({ length: 101 }, (_, i) => tx(i + 1, '600519', 'buy', `2026-01-${String((i % 28) + 1).padStart(2, '0')} 10:00:00`))
     vi.mocked(fetchAPI).mockImplementation(async (path: string) => {
       if (path.startsWith('/live-trading/transactions') && path.includes('limit=100000')) return { transactions: [] }
       if (path.startsWith('/live-trading/transactions')) {
         const url = new URL(`http://x${path}`)
+        const limit = Number(url.searchParams.get('limit') || 1000)
         const offset = Number(url.searchParams.get('offset') || 0)
-        return { total: many.length, limit: 20, offset, transactions: many.slice(offset, offset + 20) }
+        return { total: many.length, limit, offset, transactions: many.slice(offset, offset + limit) }
       }
       if (path === '/live-trading/accounts') return { accounts: [{ id: 1, name: '主账户', broker: '', initial_capital: 100000, cost_method: 'fifo' }] }
       if (path.startsWith('/live-trading/positions')) return { positions: [] }
@@ -157,11 +159,34 @@ describe('实操盘明细交易记录 Tab', () => {
     renderPage()
 
     await user.click(await screen.findByRole('button', { name: /明细交易记录/ }))
-    await screen.findByText('原始逐笔流水 · 共 25 条')
-    expect(screen.getByText('第 1 / 2 页')).toBeTruthy()
+    await screen.findByText('原始逐笔流水 · 共 101 条')
+    expect(screen.getByText('第 1 / 1 页')).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '每页行数' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: '100 条/页' }))
+    await screen.findByText('第 1 / 2 页')
+
     await user.click(screen.getByRole('button', { name: '下一页' }))
-    await waitFor(() => expect(fetchAPI).toHaveBeenCalledWith(expect.stringContaining('offset=20')))
+    await waitFor(() => expect(fetchAPI).toHaveBeenCalledWith(expect.stringContaining('offset=100')))
     expect(screen.getByText('第 2 / 2 页')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: '首页' }))
+    await screen.findByText('第 1 / 2 页')
+    await user.click(screen.getByRole('button', { name: '末页' }))
+    await screen.findByText('第 2 / 2 页')
+  })
+
+  it('分页栏默认每页 1000 行且过滤单只股票时不显示导航', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderPage()
+    await openTxTab(user)
+
+    expect(screen.getByRole('combobox', { name: '每页行数' }).textContent).toContain('1000 条/页')
+    expect(screen.getByText('第 1 / 1 页')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: '只看 000001 的流水' }))
+    await waitFor(() => expect(screen.getByText('原始逐笔流水 · 共 1 条')).toBeTruthy())
+    expect(screen.queryByRole('combobox', { name: '每页行数' })).toBeNull()
   })
 
   it('删除走确认后调用 DELETE 并提示只重算本股票', async () => {

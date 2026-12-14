@@ -415,7 +415,8 @@ def list_trades(limit: int = 50, offset: int = 0, market: str | None = None, db:
     rows = (
         base.order_by(PaperTradingTrade.closed_at.desc())
         .offset(max(0, offset))
-        .limit(max(1, min(limit, 200)))
+        # 平仓记录弹窗的分页栏默认每页 1000 行，上限与前端保持一致
+        .limit(max(1, min(limit, 1000)))
         .all()
     )
     settlements = {row.trade_id: row for row in db.query(PaperTradingSettlement)

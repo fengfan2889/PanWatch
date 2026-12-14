@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -43,11 +43,19 @@ it('paginates paper trades without reloading account, positions, or slow metrics
   const account = vi.spyOn(paperTradingApi, 'getAccount').mockResolvedValue({ enabled: false, initial_capital: 100000, cash: 100000, total_equity: 100000, total_return_pct: 0, unrealized_pnl: 0, realized_pnl: 0, total_pnl: 0, current_capital: 100000, win_rate: 0, winning_trades: 0, total_trades: 0, max_drawdown_pct: 0 } as never)
   const positions = vi.spyOn(paperTradingApi, 'listPositions').mockResolvedValue([])
   const metrics = vi.spyOn(paperTradingApi, 'getMetrics').mockImplementation(pending)
-  const trades = vi.spyOn(paperTradingApi, 'listTrades').mockResolvedValue({ items: [{ id: 1, stock_symbol: '601238', stock_name: '广汽集团', stock_market: 'CN', entry_price: 5, exit_price: 6, pnl: 100, pnl_pct: 20, exit_reason: 'manual', holding_days: 3 } as never], total: 40 })
+  const trades = vi.spyOn(paperTradingApi, 'listTrades').mockResolvedValue({ items: [{ id: 1, stock_symbol: '601238', stock_name: '广汽集团', stock_market: 'CN', entry_price: 5, exit_price: 6, pnl: 100, pnl_pct: 20, exit_reason: 'manual', holding_days: 3 } as never], total: 140 })
   render(wrap(<PaperTrading />))
-  await userEvent.click(await screen.findByRole('button', { name: /平仓.*40/ }))
+  await userEvent.click(await screen.findByRole('button', { name: /平仓.*140/ }))
+
+  // 默认 1000 行/页时只有一页，先切到 100 行/页再验证翻页不重载其它模块。
+  const combobox = await screen.findByRole('combobox', { name: '每页行数' })
+  expect(combobox.textContent).toContain('1000 条/页')
+  fireEvent.keyDown(combobox, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('option', { name: '100 条/页' }))
+  await waitFor(() => expect(trades).toHaveBeenCalledWith(100, 0, undefined))
+
   await userEvent.click(screen.getByRole('button', { name: '下一页' }))
-  await waitFor(() => expect(trades).toHaveBeenCalledWith(20, 20, undefined))
+  await waitFor(() => expect(trades).toHaveBeenCalledWith(100, 100, undefined))
   expect(account).toHaveBeenCalledTimes(1)
   expect(positions).toHaveBeenCalledTimes(1)
   expect(metrics).toHaveBeenCalledTimes(1)
