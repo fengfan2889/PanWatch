@@ -25,6 +25,7 @@ const {
   GettingStartedPage,
   OpportunitiesPage,
   StocksPage,
+  CashFlowsPage,
   AgentsPage,
   SettingsPage,
   DataSourcesPage,
@@ -312,6 +313,7 @@ function App() {
               <Route path="/getting-started" element={<GettingStartedPage />} />
               <Route path="/opportunities" element={<OpportunitiesPage />} />
               <Route path="/portfolio" element={<StocksPage />} />
+              <Route path="/cash-flows" element={<CashFlowsPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />
