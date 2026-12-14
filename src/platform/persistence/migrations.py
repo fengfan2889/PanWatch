@@ -2289,6 +2289,30 @@ def _m141_live_tx_fee_components(conn: Connection) -> None:
         _add_column_if_missing(conn, "live_trading_transactions", column, ddl)
 
 
+def _m142_account_cash_flows(conn: Connection) -> None:
+    """账户资金变动流水表；存量账户按当前余额补一条期初记录。"""
+    from src.platform.persistence.models import AccountCashFlow
+
+    AccountCashFlow.__table__.create(conn, checkfirst=True)
+    if not _has_table(conn, "accounts"):
+        return
+    # 期初记录让「Σ转入 - Σ转出 = 当前可用资金」从上线的第一刻起成立。
+    conn.execute(
+        text(
+            """
+            INSERT INTO account_cash_flows (
+                account_id, direction, amount, balance_before, balance_after,
+                source, note, occurred_at, created_at
+            )
+            SELECT id, 'in', available_funds, 0, available_funds,
+                   'opening', '', COALESCE(created_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP
+            FROM accounts
+            WHERE COALESCE(available_funds, 0) > 0
+            """
+        )
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(101, "agent_config_kind_and_visibility", _m101_agent_config_kind),
     Migration(102, "backfill_agent_kind_data", _m102_backfill_agent_kind),
@@ -2331,6 +2355,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(139, "retire_session_legacy", _m139_retire_session_legacy),
     Migration(140, "account_live_trading_link", _m140_account_live_trading_link),
     Migration(141, "live_tx_fee_components", _m141_live_tx_fee_components),
+    Migration(142, "account_cash_flows", _m142_account_cash_flows),
 )
 
 

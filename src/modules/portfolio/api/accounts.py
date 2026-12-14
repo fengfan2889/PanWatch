@@ -12,7 +12,14 @@ from pydantic import BaseModel
 from datetime import datetime, timedelta, timezone
 
 from src.platform.persistence.database import get_db
-from src.platform.persistence.models import Account, PriceAlertRule, Position, Stock
+from src.platform.persistence.models import (
+    Account,
+    AccountCashFlow,
+    PriceAlertRule,
+    Position,
+    Stock,
+)
+from src.modules.portfolio.account_cash_flows import record_cash_flow
 from src.platform.marketdata.marketdata_client import md_quote_rows
 from src.platform.marketdata.collectors.market_http import TTLCache
 from src.platform.marketdata.models import MarketCode
@@ -107,6 +114,8 @@ class AccountUpdate(BaseModel):
     name: str | None = None
     available_funds: float | None = None
     enabled: bool | None = None
+    # 余额变化时记入资金变动流水的备注（如“银行卡转入”），不影响其他字段。
+    note: str | None = None
 
 
 class AccountResponse(BaseModel):
@@ -170,6 +179,82 @@ def list_accounts(db: Session = Depends(get_db)):
     return db.query(Account).order_by(Account.id).all()
 
 
+@router.get("/accounts/cash-flows")
+def list_account_cash_flows(
+    account_id: int | None = None,
+    direction: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
+    """账户资金变动流水（银行转入/转出），按时间倒序，支持账户/方向过滤与分页。"""
+    # 前端分页栏默认每页 1000 行，后端上限需同步放宽
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
+    filters = []
+    if account_id:
+        filters.append(AccountCashFlow.account_id == account_id)
+    if direction in ("in", "out"):
+        filters.append(AccountCashFlow.direction == direction)
+
+    base = db.query(AccountCashFlow)
+    if filters:
+        base = base.filter(*filters)
+    total = base.count()
+
+    rows = (
+        db.query(AccountCashFlow, Account.name)
+        .join(Account, Account.id == AccountCashFlow.account_id)
+        .filter(*filters)
+        .order_by(
+            AccountCashFlow.occurred_at.desc(),
+            AccountCashFlow.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "flows": [
+            {
+                "id": flow.id,
+                "account_id": flow.account_id,
+                "account_name": account_name,
+                "direction": flow.direction,
+                "amount": round(flow.amount or 0.0, 2),
+                "balance_before": round(flow.balance_before or 0.0, 2),
+                "balance_after": round(flow.balance_after or 0.0, 2),
+                "source": flow.source,
+                "note": flow.note or "",
+                "occurred_at": (
+                    flow.occurred_at.strftime("%Y-%m-%d %H:%M:%S")
+                    if flow.occurred_at
+                    else ""
+                ),
+            }
+            for flow, account_name in rows
+        ],
+    }
+
+
+@router.delete("/accounts/cash-flows/{flow_id}")
+def delete_account_cash_flow(flow_id: int, db: Session = Depends(get_db)) -> dict[str, bool]:
+    """删除一条资金流水；按确认口径不改动账户可用资金。"""
+    flow = db.query(AccountCashFlow).filter(AccountCashFlow.id == flow_id).first()
+    if not flow:
+        raise api_error(404, "cash_flow_not_found", "资金流水不存在")
+    # commit 后 SQLAlchemy 会过期该实例，需要在提交前取出用于日志的字段。
+    account_id = flow.account_id
+    db.delete(flow)
+    db.commit()
+    logger.info("删除资金流水: id=%s account_id=%s", flow_id, account_id)
+    return {"success": True}
+
+
 @router.get("/accounts/{account_id}", response_model=AccountResponse)
 def get_account(account_id: int, db: Session = Depends(get_db)):
     """获取单个账户"""
@@ -184,6 +269,9 @@ def create_account(data: AccountCreate, db: Session = Depends(get_db)):
     """创建账户"""
     account = Account(name=data.name, available_funds=data.available_funds)
     db.add(account)
+    db.flush()
+    # 初始余额就是账户资金流水的起点，记为期初转入。
+    record_cash_flow(db, account, 0.0, float(data.available_funds or 0.0), source="opening")
     db.commit()
     db.refresh(account)
     logger.info(f"创建账户: {account.name}")
@@ -200,7 +288,18 @@ def update_account(account_id: int, data: AccountUpdate, db: Session = Depends(g
     if data.name is not None:
         account.name = data.name
     if data.available_funds is not None:
-        account.available_funds = data.available_funds
+        # 余额是绝对值：用差额判断转入/转出，并落一条资金变动流水。
+        balance_before = float(account.available_funds or 0.0)
+        balance_after = float(data.available_funds)
+        account.available_funds = balance_after
+        record_cash_flow(
+            db,
+            account,
+            balance_before,
+            balance_after,
+            source="edit",
+            note=data.note or "",
+        )
     if data.enabled is not None:
         account.enabled = data.enabled
 

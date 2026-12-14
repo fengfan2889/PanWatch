@@ -85,6 +85,33 @@ class Account(Base):
     positions = relationship(
         "Position", back_populates="account", cascade="all, delete-orphan"
     )
+    cash_flows = relationship(
+        "AccountCashFlow", back_populates="account", cascade="all, delete-orphan"
+    )
+
+
+class AccountCashFlow(Base):
+    """账户资金变动流水（银行转入/转出，不含股票买卖）"""
+
+    __tablename__ = "account_cash_flows"
+    __table_args__ = (
+        Index("ix_account_cash_flow_account_time", "account_id", "occurred_at"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(
+        Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    direction = Column(String, nullable=False)  # in=转入 / out=转出
+    amount = Column(Float, nullable=False, default=0.0)  # 变动金额，始终为正
+    balance_before = Column(Float, nullable=False, default=0.0)  # 变动前可用资金
+    balance_after = Column(Float, nullable=False, default=0.0)  # 变动后可用资金
+    source = Column(String, nullable=False, default="edit")  # opening/edit/import/adjust
+    note = Column(String, nullable=False, default="")
+    occurred_at = Column(DateTime, nullable=False, server_default=func.now())
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+    account = relationship("Account", back_populates="cash_flows")
 
 
 class Stock(Base):
