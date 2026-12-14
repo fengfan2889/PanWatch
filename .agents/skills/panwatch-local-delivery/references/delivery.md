@@ -2,7 +2,7 @@
 
 完整执行证据置于私有 run 或 .docs/，不提交。源码、测试、技能和复用工具默认留在工作区，**不自动提交**；只有用户在当前请求中明确要求提交时才建 commit，且执行报告、截图、JSON 不进入源码提交。
 
-部署规则（用户已明确）：前端页面改动在 `tsc -b` 与相关测试通过后可**直接部署**，无需再次询问；其它改动仍需确认。每次部署必须先 `scripts/release.py bump --kind patch --no-auto-entry`，**版本号必须刷新为当天日期时间戳**（`0.1.x-YYYYMMDDHHMMSS`），再 `scripts/deploy.py --skip-pip --no-bump`。`VERSION` 必须更新；`frontend/src/data/changelog.json` 与 `docs/CHANGELOG.md` **不写新条目/说明**，除非用户在当前请求中明确要求写版本说明。该规则独立于提交、推送和建 PR。
+版本与部署规则（用户已明确）：每次对 PanWatch 的实际更新（业务代码、前端、后端、配置或测试改动；纯询问/仅报告不动代码除外）都必须先 `scripts/release.py bump --kind patch --no-auto-entry`，**版本号刷新为当天日期时间戳**（`0.1.x-YYYYMMDDHHMMSS`），同一秒重复时重新生成保证唯一。`frontend/src/data/changelog.json` 与 `docs/CHANGELOG.md` **不写新条目/说明**，除非用户在当前请求中明确要求写版本说明。前端页面改动在 `tsc -b` 与相关测试通过后可**直接部署**，无需再次询问；其它改动仍需确认。部署统一用 `scripts/deploy.py --skip-pip --no-bump`，版本号已在更新时递增，不得二次递增。该规则独立于提交、推送和建 PR。
 
 ## 本地报告包
 
