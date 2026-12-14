@@ -95,6 +95,54 @@ def fee_components_of(tx: Any) -> dict[str, float]:
     return out
 
 
+def find_portfolio_account(db: Session, live_account_id: int) -> Account | None:
+    """按实操盘账户定位持仓页资金账户：优先显式关联，其次唯一同名兜底。
+
+    与持仓同步共用这份口径，避免余额同步和持仓同步指向不同账户。
+    找不到或同名多义时返回 None，由调用方决定降级处理。
+    """
+    live_account = db.get(LiveTradingAccount, live_account_id)
+    if live_account is None:
+        return None
+    portfolio = (
+        db.query(Account)
+        .filter(Account.live_trading_account_id == live_account_id)
+        .first()
+    )
+    if portfolio is not None:
+        return portfolio
+    matches = db.query(Account).filter(Account.name == live_account.name).all()
+    if len(matches) == 1:
+        portfolio = matches[0]
+        portfolio.live_trading_account_id = live_account_id
+        return portfolio
+    return None
+
+
+def apply_trade_cash_effect(
+    db: Session,
+    live_account_id: int,
+    direction: str,
+    amount: float,
+) -> bool:
+    """把一笔买卖的现金影响同步到持仓页资金账户余额（不含费用外推）。
+
+    买入扣 amount、卖出加 amount；amount 已是含费用实际收付。
+    不写 account_cash_flows，保持该表只记银行转账的口径。
+    找不到关联账户时跳过并返回 False，不阻断买卖本身。
+    """
+    portfolio = find_portfolio_account(db, live_account_id)
+    if portfolio is None:
+        logger.warning(
+            "买卖未同步余额：实操盘账户 %s 无唯一关联的持仓页资金账户，amount=%s direction=%s",
+            live_account_id, amount, direction,
+        )
+        return False
+    effect = -float(amount) if direction == "buy" else float(amount)
+    portfolio.available_funds = round(float(portfolio.available_funds or 0.0) + effect, 2)
+    return True
+
+
 def sync_positions_to_portfolio(
     db: Session,
     live_account_id: int,
@@ -112,18 +160,9 @@ def sync_positions_to_portfolio(
     if live_account is None:
         return {"synced": 0, "removed": 0, "reason": "live_account_not_found"}
 
-    portfolio = (
-        db.query(Account)
-        .filter(Account.live_trading_account_id == live_account_id)
-        .first()
-    )
+    portfolio = find_portfolio_account(db, live_account_id)
     if portfolio is None:
-        matches = db.query(Account).filter(Account.name == live_account.name).all()
-        if len(matches) == 1:
-            portfolio = matches[0]
-            portfolio.live_trading_account_id = live_account_id
-        else:
-            return {"synced": 0, "removed": 0, "reason": "portfolio_account_not_linked"}
+        return {"synced": 0, "removed": 0, "reason": "portfolio_account_not_linked"}
 
     pos_q = db.query(LiveTradingPosition).filter(
         LiveTradingPosition.account_id == live_account_id,

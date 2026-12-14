@@ -15,6 +15,7 @@ from src.modules.live_trading.service import LiveTradingService
 from src.modules.live_trading.importer import (
     FEE_COMPONENT_KEYS,
     TradeImporter,
+    apply_trade_cash_effect,
     fee_components_of,
 )
 from src.modules.live_trading.monitor import check_exits_for_positions, raise_alerts_for_hits
@@ -416,9 +417,14 @@ def delete_transaction(transaction_id: int, db: Session = Depends(get_db)):
     if tx is None:
         raise HTTPException(status_code=404, detail="流水不存在")
     account_id, symbol = tx.account_id, tx.stock_symbol
+    direction, amount = tx.direction, float(tx.amount or 0.0)
     try:
         db.delete(tx)
         db.flush()
+        # 删除反向回滚余额：买入退回扣款、卖出扣回收入。
+        apply_trade_cash_effect(
+            db, account_id, "sell" if direction == "buy" else "buy", amount
+        )
         # 只重算这一只股票，与「记一笔」同一口径。
         # 删掉该股票最后一笔时 rebuild 默认会因“无流水”报错，这里显式放行；
         # 仍只清空这一只股票的结果，绝不回退到全量重算。
@@ -445,9 +451,16 @@ def flip_transaction_direction(transaction_id: int, db: Session = Depends(get_db
     if tx is None:
         raise HTTPException(status_code=404, detail="流水不存在")
     account_id, symbol = tx.account_id, tx.stock_symbol
+    old_direction = tx.direction
+    amount = float(tx.amount or 0.0)
     try:
         tx.direction = "sell" if tx.direction == "buy" else "buy"
         db.flush()
+        # 改方向净现金影响：买→卖 +2×amount，卖→买 −2×amount，分两步走既有同步函数。
+        apply_trade_cash_effect(
+            db, account_id, "sell" if old_direction == "buy" else "buy", amount
+        )
+        apply_trade_cash_effect(db, account_id, tx.direction, amount)
         # 只重算这一只股票，与「记一笔」同一口径；流水仍在，无需 allow_empty_symbol
         account = db.get(LiveTradingAccount, account_id)
         importer = TradeImporter(db, account_id)
@@ -560,6 +573,10 @@ def create_manual_transaction(body: dict, db: Session = Depends(get_db)):
     )
     db.add(tx)
     db.flush()
+
+    # 买卖同步资金账户余额：买入扣 amount、卖出加 amount（含费用实际收付）。
+    # 与流水写入/重算同一事务；找不到关联账户时跳过，不阻断买卖。
+    apply_trade_cash_effect(db, account_id, direction, round(amount, 4))
 
     importer = TradeImporter(db, account_id)
     # 只重算这只股票：配对是按股票分组独立的，结果和全量重算一致，
