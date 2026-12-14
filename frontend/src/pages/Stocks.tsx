@@ -424,7 +424,7 @@ export default function StocksPage() {
     Promise.all([
       fetchAPI<{ trades: WatchTrade[] }>('/live-trading/trades?limit=1000').catch(() => ({ trades: [] })),
       fetchAPI<{ positions: WatchOpenPosition[] }>('/live-trading/positions?status=open').catch(() => ({ positions: [] })),
-      fetchAPI<{ transactions: WatchTransaction[] }>('/live-trading/transactions').catch(() => ({ transactions: [] })),
+      fetchAPI<{ transactions: WatchTransaction[] }>('/live-trading/transactions?limit=100000').catch(() => ({ transactions: [] })),
     ]).then(([tradeData, positionData, txData]) => {
       if (cancelled) return
       setWatchTrades(tradeData?.trades || [])

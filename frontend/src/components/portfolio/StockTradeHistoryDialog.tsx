@@ -579,7 +579,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRe
     Promise.all([
       fetchAPI<{ trades: Trade[] }>('/live-trading/trades'),
       fetchAPI<{ transactions: { id: number; account_id: number; trade_date: string; direction: string; price: number; quantity: number; amount: number; fees: number; fee_detail?: FeeDetail | null; stock_symbol: string }[] }>(
-        `/live-trading/transactions?symbol=${encodeURIComponent(symbol)}`),
+        `/live-trading/transactions?symbol=${encodeURIComponent(symbol)}&limit=100000`),
       fetchAPI<{ positions: OpenPosition[] }>('/live-trading/positions?status=open'),
       fetchAPI<{ accounts: { id: number; cost_method?: string }[] }>('/live-trading/accounts'),
       fetchAPI<{ current_price: number | null; quote_date?: string | null }>(`/quotes/${encodeURIComponent(symbol)}?market=CN`).catch(() => null),
