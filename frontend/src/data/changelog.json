@@ -1,32 +1,27 @@
 {
   "releases": [
     {
-      "version": "0.1.17-20261211165451",
-      "released_at": "2026-12-11T16:54:51+08:00",
-      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
+      "version": "0.1.24-20261212231806",
+      "released_at": "2026-12-12T23:18:06+08:00",
+      "commit": "d55df8cd91805ec3e7b90700ed0b19888f83fa22",
       "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.16-20261211164454",
-      "released_at": "2026-12-11T16:44:54+08:00",
-      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.15-20261211163337",
-      "released_at": "2026-12-11T16:33:37+08:00",
-      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.14-20261211161848",
-      "released_at": "2026-12-11T16:18:48+08:00",
-      "commit": "f7c91a52384b050e53231b55414d025157c3823c",
-      "title": "",
-      "items": []
+      "items": [
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "资金流水、实操盘明细交易记录与模拟盘平仓记录统一分页栏：新增首页/末页按钮与每页行数下拉（100/500/1000，默认 1000 行）"
+        },
+        {
+          "module": "other",
+          "kind": "feat",
+          "text": "资金流水页支持删除记录，仅删除流水、不改动账户可用资金"
+        },
+        {
+          "module": "deploy",
+          "kind": "perf",
+          "text": "资金流水与模拟盘交易接口每页上限放宽至 1000 条"
+        }
+      ]
     },
     {
       "version": "0.1.13-20261211154833",
@@ -35,65 +30,16 @@
       "title": "",
       "items": [
         {
-          "module": "release",
+          "module": "version",
           "kind": "chore",
           "text": "发布 0.1.12"
         },
         {
-          "module": "stocks",
+          "module": "ui",
           "kind": "fix",
           "text": "仅点叉号联动关闭K线面板并修复一次点击切换入口"
         }
       ]
-    },
-    {
-      "version": "0.1.12-20261211143854",
-      "released_at": "2026-12-11T14:38:54+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.11-20261211120110",
-      "released_at": "2026-12-11T12:01:10+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.10-20261211115939",
-      "released_at": "2026-12-11T11:59:39+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.9-20261211115009",
-      "released_at": "2026-12-11T11:50:09+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.8-20261211114823",
-      "released_at": "2026-12-11T11:48:23+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.7-20261211113259",
-      "released_at": "2026-12-11T11:32:59+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
-    },
-    {
-      "version": "0.1.6-20261211112825",
-      "released_at": "2026-12-11T11:28:25+08:00",
-      "commit": "80bec60cfbd90b2ff1f3920ba37c348cf8cbea85",
-      "title": "",
-      "items": []
     },
     {
       "version": "0.1.5-20261211111915",
