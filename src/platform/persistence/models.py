@@ -966,10 +966,54 @@ class PriceAlertRule(Base):
     last_trigger_price = Column(Float, nullable=True)
     trigger_count_today = Column(Integer, default=0)
     trigger_date = Column(String, default="")  # YYYY-MM-DD
+    # 自动跟随支撑/压力：空串表示手工规则；support/resistance 由每日同步维护。
+    sr_kind = Column(String, nullable=False, default="", server_default="")
+    sr_band_pct = Column(Float, nullable=False, default=1.0, server_default="1.0")
+    sr_last_value = Column(Float, nullable=True)
+    sr_last_sync_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     stock = relationship("Stock")
+
+
+class PriceAlertSrOptout(Base):
+    """用户删除过某只股票的自动 S/R 规则后不再重建的组合。"""
+
+    __tablename__ = "price_alert_sr_optouts"
+
+    stock_id = Column(
+        Integer, ForeignKey("stocks.id", ondelete="CASCADE"), primary_key=True
+    )
+    sr_kind = Column(String, nullable=False, primary_key=True)  # support/resistance
+
+
+class PriceAlertSrSyncLog(Base):
+    """每日 S/R 同步的可查询审计日志。"""
+
+    __tablename__ = "price_alert_sr_sync_logs"
+    __table_args__ = (
+        Index("ix_price_alert_sr_sync_log_time", "synced_at", "id"),
+        Index("ix_price_alert_sr_sync_log_stock", "stock_id", "sr_kind"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    stock_id = Column(
+        Integer, ForeignKey("stocks.id", ondelete="CASCADE"), nullable=False
+    )
+    rule_id = Column(Integer, nullable=True)
+    sr_kind = Column(String, nullable=False)  # support/resistance
+    status = Column(String, nullable=False)  # created/updated/unchanged/error/opted_out
+    old_value = Column(Float, nullable=True)
+    new_value = Column(Float, nullable=True)
+    old_lower = Column(Float, nullable=True)
+    old_upper = Column(Float, nullable=True)
+    new_lower = Column(Float, nullable=True)
+    new_upper = Column(Float, nullable=True)
+    change_pct = Column(Float, nullable=True)
+    source = Column(String, nullable=False, default="daily")  # daily/manual
+    message = Column(String, nullable=False, default="")
+    synced_at = Column(DateTime, nullable=False, server_default=func.now())
 
 
 class PriceAlertHit(Base):

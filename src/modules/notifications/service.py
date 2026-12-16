@@ -108,7 +108,31 @@ class NotificationService:
         # A task without its conversation is not a valid navigation target.
         conversation_ids = [a.get('conversation_id') for e, _ in rows for a in e.actions if e.source == 'assistant']
         conversations = {row[0] for row in self.db.query(ChatConversation.id).filter(ChatConversation.id.in_(conversation_ids))} if conversation_ids else set()
-        return {e.id for e, _ in rows if e.id in available and (e.source != 'assistant' or any(a.get('conversation_id') in conversations for a in e.actions))}
+        # S/R 同步通知按日期去重，只要当天存在同步日志即为有效来源。
+        sr_sync_days = {e.subject_id for e, _ in rows if e.subject_kind == 'price_alert_sr_sync'}
+        valid_sr_days: set[str] = set()
+        if sr_sync_days:
+            from datetime import datetime, timedelta, timezone
+            from src.platform.persistence.models import PriceAlertSrSyncLog
+
+            dates = set()
+            for day in sr_sync_days:
+                try:
+                    start = datetime.strptime(day, "%Y%m%d").replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError):
+                    continue
+                dates.add((start, start + timedelta(days=1)))
+            for start, end in dates:
+                if self.db.query(PriceAlertSrSyncLog.id).filter(
+                    PriceAlertSrSyncLog.synced_at >= start.replace(tzinfo=None),
+                    PriceAlertSrSyncLog.synced_at < end.replace(tzinfo=None),
+                ).first():
+                    valid_sr_days.add(start.strftime("%Y%m%d"))
+        return {
+            e.id for e, _ in rows
+            if (e.id in available or (e.subject_kind == 'price_alert_sr_sync' and e.subject_id in valid_sr_days))
+            and (e.source != 'assistant' or any(a.get('conversation_id') in conversations for a in e.actions))
+        }
 
     def serialize(self, rows):
         available = self.available_ids(rows)
@@ -184,6 +208,10 @@ class NotificationService:
         if row is None or notification_id not in self.available_ids([row]):
             raise LookupError('Notification source is unavailable')
         event, _ = row
+        if event.subject_kind == 'price_alert_sr_sync':
+            return dict(kind='price_alert_sr_sync', date=event.subject_id,
+                        title=event.display_snapshot.get('title', ''),
+                        template_params=event.template_params or {}, occurred_at=utc(event.occurred_at))
         if event.subject_kind == 'assistant_task':
             return dict(kind='assistant_conversation', conversation_id=event.actions[0]['conversation_id'])
         if event.subject_kind == 'assistant_export':

@@ -12,7 +12,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from src.platform.persistence.models import NotifyChannel, PriceAlertHit, PriceAlertRule, Stock
+from src.platform.persistence.models import (
+    NotifyChannel,
+    PriceAlertHit,
+    PriceAlertRule,
+    PriceAlertSrOptout,
+    Stock,
+)
 
 
 ALERT_CONDITION_TYPES = {"price", "change_pct", "turnover", "volume", "volume_ratio"}
@@ -334,9 +340,14 @@ def delete_alert_rule(db: Session, rule_id: int) -> None:
     rule = get_alert_rule(db, rule_id)
     if rule is None:
         raise LookupError("价格提醒不存在")
-    from src.platform.persistence.models import PriceAlertDelivery, PriceAlertHealth
+    from src.platform.persistence.models import PriceAlertDelivery, PriceAlertHealth, PriceAlertSrSyncLog
+    # 自动 S/R 规则被用户删除后写入 optout，避免每日任务重复创建。
+    if rule.sr_kind in {"support", "resistance"}:
+        if db.get(PriceAlertSrOptout, (rule.stock_id, rule.sr_kind)) is None:
+            db.add(PriceAlertSrOptout(stock_id=rule.stock_id, sr_kind=rule.sr_kind))
     hit_ids = db.query(PriceAlertHit.id).filter(PriceAlertHit.rule_id == rule_id)
     db.query(PriceAlertDelivery).filter(PriceAlertDelivery.hit_id.in_(hit_ids)).delete(synchronize_session=False)
+    db.query(PriceAlertSrSyncLog).filter_by(rule_id=rule_id).update({"rule_id": None}, synchronize_session=False)
     db.query(PriceAlertHealth).filter_by(rule_id=rule_id).delete(synchronize_session=False)
     db.query(PriceAlertHit).filter(PriceAlertHit.rule_id == rule_id).delete(
         synchronize_session=False

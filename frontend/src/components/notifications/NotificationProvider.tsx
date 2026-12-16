@@ -73,7 +73,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const { unread, changing, error, mutate } = monitor
   const [open, setOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
-  const [target, setTarget] = useState<Exclude<NotificationTarget, { kind: 'assistant_conversation' }> | null>(null)
+  const [target, setTarget] = useState<Exclude<NotificationTarget, { kind: 'assistant_conversation' | 'price_alert_sr_sync' }> | null>(null)
   const [focused, setFocused] = useState(foreground)
   const location = useLocation(); const navigate = useNavigate()
   const { t } = useTranslation('configuration'); const { toast } = useToast()
@@ -93,6 +93,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       void mutate({ ids: [item.id] }).catch(() => {})
       setOpen(false)
       if (resource.kind === 'assistant_conversation') navigate(`/assistant/${resource.conversation_id}`)
+      else if (resource.kind === 'price_alert_sr_sync') navigate('/alerts?srLog=1')
       else setTarget(resource)
     } catch {
       if (mounted.current) { toast(tr('sourceGone'), 'error'); void monitor.refresh() }
@@ -107,7 +108,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     const fresh = candidates.filter(item => claimed.includes(item.id))
     if (fresh.length === 1) {
       const item = fresh[0]
-      toast(tr(`toasts.${item.event_type}`, { title: notificationTitle(item, t as unknown as (key: string) => string) }), item.event_type.endsWith('_failed') ? 'error' : item.event_type.endsWith('_completed') ? 'success' : 'info', { label: tr('view'), onClick: () => void openItem(item) })
+      toast(tr(`toasts.${item.event_type}`, { ...item.template_params, title: notificationTitle(item, t as unknown as (key: string) => string) }), item.event_type.endsWith('_failed') ? 'error' : item.event_type.endsWith('_completed') ? 'success' : 'info', { label: tr('view'), onClick: () => void openItem(item) })
     } else if (fresh.length > 1) toast(tr('multiple', { count: fresh.length }), 'info', { label: tr('view'), onClick: () => setOpen(true) })
   }, [unread, focused, currentConversation, changing, error, mutate, openItem, toast, tr])
   return <Context.Provider value={{ unread: monitor.summary.unread_count, pending: monitor.summary.pending_action_count, active: tasks.activity.active_tasks.length, tasks: tasks.activity.active_tasks, monitor, disconnected: monitor.disconnected, openItem, open: () => { setOpen(true); void monitor.refresh() }, openTasks: () => { setTasksOpen(true); void tasks.refresh() } }}>

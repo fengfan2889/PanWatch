@@ -13,6 +13,7 @@ from marketdata.vendors.base import KlineVendor
 logger = logging.getLogger(__name__)
 
 _TENCENT_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+_TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 _EASTMONEY_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 _STOOQ_URL = "https://stooq.com/q/d/l/"
 _YAHOO_CHART_URL = "https://query2.finance.yahoo.com/v8/finance/chart/{sym}"
@@ -31,11 +32,55 @@ def _days(config: dict, default: int = 60) -> int:
 _TENCENT_MAX_COUNT = 800
 
 
+def _parse_tencent_jsonp(text: str | None) -> dict[str, object] | None:
+    """解析腾讯 JSONP 包装，失败时返回 None 让上层走备用接口。"""
+    if not text or "=" not in text:
+        return None
+    js = text.split("=", 1)[1].strip().rstrip(";")
+    try:
+        data = json.loads(js)
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_tencent_payload(tsym: str, payload: object) -> list[Bar]:
+    """从腾讯 K 线响应中提取指定符号的日 K，跳过字段异常的行。"""
+    raw = payload.get("data") if isinstance(payload, dict) else None
+    day: object = []
+    if isinstance(raw, dict):
+        sd = raw.get(tsym)
+        if isinstance(sd, dict):
+            day = sd.get("day") or sd.get("qfqday") or []
+    elif isinstance(raw, list):
+        day = raw
+    if not isinstance(day, list):
+        return []
+    out: list[Bar] = []
+    for it in day:
+        if not isinstance(it, (list, tuple)) or len(it) < 5:
+            continue
+        try:
+            out.append(Bar(date=str(it[0]), open=float(it[1]), close=float(it[2]),
+                           high=float(it[3]), low=float(it[4]),
+                           volume=float(it[5]) if len(it) > 5 else 0.0))
+        except (TypeError, ValueError, IndexError):
+            continue
+    return out
+
+
 def fetch_tencent_kline_raw(tsym: str, days: int) -> list[Bar]:
     """按**原始腾讯符号**取日K(不经 Symbol 转换)。
 
     供指数等显式符号场景复用(sh000001/hkHSI/usDJI…;指数与个股的符号规则不同,
     必须显式传入)。个股路径请走 TencentKlineVendor。
+
+    Args:
+        tsym (str): 腾讯格式符号，例如 sh601138。
+        days (int): 请求根数，受腾讯单次上限约束。
+
+    Returns:
+        list[Bar]: 标准化日 K；主备接口都无有效数据时返回空列表。
     """
     days = min(max(int(days or 1), 1), _TENCENT_MAX_COUNT)
     text = market_get(
@@ -43,31 +88,20 @@ def fetch_tencent_kline_raw(tsym: str, days: int) -> list[Bar]:
         params={"param": f"{tsym},day,,,{days},qfq", "_var": "kline_dayqfq"},
         timeout=10, retries=2, parse="text", log_label="腾讯K线", symbol=tsym,
     )
-    if not text or "=" not in text:
-        return []
-    js = text.split("=", 1)[1].strip().rstrip(";")
-    try:
-        data = json.loads(js)
-    except Exception:
-        return []
-    raw = data.get("data", {}) if isinstance(data, dict) else {}
-    day = []
-    if isinstance(raw, dict):
-        sd = raw.get(tsym, {})
-        if isinstance(sd, dict):
-            day = sd.get("day") or sd.get("qfqday") or []
-    elif isinstance(raw, list):
-        day = raw
-    out: list[Bar] = []
-    for it in day or []:
-        if len(it) >= 5:
-            try:
-                out.append(Bar(date=it[0], open=float(it[1]), close=float(it[2]),
-                               high=float(it[3]), low=float(it[4]),
-                               volume=float(it[5]) if len(it) > 5 else 0.0))
-            except Exception:
-                continue
-    return out
+    bars = _parse_tencent_payload(tsym, _parse_tencent_jsonp(text))
+    if bars:
+        return bars
+
+    # fqkline 复权接口近期对部分 A 股直接返回 501；备用 kline 接口仍在线，
+    # 但只提供未复权数据。支撑/压力取近 20 日高低价，未复权口径不影响突破判断，
+    # 用它避免整批自动同步因单一行情接口失效而全部异常。
+    logger.info("腾讯复权K线无数据，改用备用接口 symbol=%s", tsym)
+    payload = market_get(
+        _TENCENT_KLINE_URL, host_key="web.ifzq.gtimg.cn", min_interval_s=0.15,
+        params={"param": f"{tsym},day,,,{days}"},
+        timeout=10, retries=2, parse="json", log_label="腾讯K线备用", symbol=tsym,
+    )
+    return _parse_tencent_payload(tsym, payload)
 
 
 # 腾讯美股日K必须带交易所后缀(usTSLA.OQ=纳斯达克 / usBABA.N=纽交所);裸 us{CODE}

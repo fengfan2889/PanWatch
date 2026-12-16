@@ -74,7 +74,8 @@ export const configuration = {
     "assistant_awaiting_approval": "An action needs approval. Reading does not execute it.",
     "agent_completed": "The report is ready. View the run result.",
     "agent_failed": "Agent execution failed. View the run record.",
-    "price_alert_hit": "{{market}}:{{symbol}} matched the rule at {{price}}."
+    "price_alert_hit": "{{market}}:{{symbol}} matched the rule at {{price}}.",
+    "price_alert_sr_changed": "Support / resistance moved more than 1% for {{count}} stocks; alert bands updated: {{detail}}"
   },
   "toasts": {
     "assistant_completed": "“{{title}}” completed",
@@ -84,7 +85,8 @@ export const configuration = {
     "assistant_awaiting_approval": "“{{title}}” needs approval",
     "agent_completed": "“{{title}}” report is ready",
     "agent_failed": "“{{title}}” failed",
-    "price_alert_hit": "“{{title}}” price alert triggered"
+    "price_alert_hit": "“{{title}}” price alert triggered",
+    "price_alert_sr_changed": "{{count}} support / resistance changes; tap to review"
   }
 },
   selfCheck: {
@@ -368,7 +370,19 @@ export const configuration = {
     conditions: { price: 'Price', change_pct: 'Change %', turnover: 'Turnover', volume: 'Volume', volume_ratio: 'Volume ratio', and: 'AND', or: 'OR' },
     testStatuses: { no_stock: 'Stock unavailable', no_quote: 'Quote unavailable', gated: 'Outside the active window', not_matched: 'Conditions not matched', would_trigger: 'Would trigger', duplicated: 'Duplicate suppressed', triggered: 'Triggered', unknown: 'Calendar pending' },
     form: { stock: 'Stock', selectStock: 'Select a stock', ruleName: 'Rule name', rulePlaceholder: 'For example Break above 120', conditionRelation: 'Condition relation', marketHours: 'Active hours', tradingOnly: 'Trading hours only', always: 'All day on trading days', cooldown: 'Cooldown (minutes)', dailyLimit: 'Daily limit', repeatMode: 'Trigger mode', repeat: 'Repeat', once: 'Once only', invalidExpiry: 'Enter a valid local time. This time may be skipped by daylight saving.', expireAt: 'Expiry (optional)', selectDate: 'Select date', clear: 'Clear', today: 'Today', neverExpire: 'Leave empty for no expiry', channels: 'Notification channels (empty = system default)', noChannels: 'No channels available', default: 'Default', conditions: 'Conditions', addCondition: 'Add condition', cancel: 'Cancel', saving: 'Saving...', weekdays: { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' } },
-    messages: { loadFailed: 'Load failed', selectStock: 'Select a stock', addCondition: 'Add at least one condition', saved: 'Rule saved', saveFailed: 'Save failed', toggleFailed: 'Failed to toggle rule', deleteConfirm: 'Delete rule “{{name}}”?', deleted: 'Deleted', deleteFailed: 'Delete failed', scanDone: 'Scan complete: {{triggered}} triggered, {{skipped}} skipped', scanFailed: 'Scan failed', testDone: 'Test complete: {{status}}', testFailed: 'Test failed', hitsFailed: 'Failed to load matches' },
+    messages: { loadFailed: 'Load failed', selectStock: 'Select a stock', addCondition: 'Add at least one condition', saved: 'Rule saved', saveFailed: 'Save failed', toggleFailed: 'Failed to toggle rule', deleteConfirm: 'Delete rule “{{name}}”?', deleted: 'Deleted', deleteFailed: 'Delete failed', scanDone: 'Scan complete: {{triggered}} triggered, {{skipped}} skipped', scanFailed: 'Scan failed', testDone: 'Test complete: {{status}}', testFailed: 'Test failed', hitsFailed: 'Failed to load matches', srSyncDone: 'Sync complete: {{created}} created, {{updated}} updated, {{errors}} errors', srSyncFailed: 'Sync failed' },
+    srSupport: 'Follow support', srResistance: 'Follow resistance', srSync: 'Sync S/R', srLogs: 'Sync logs', srLogsTitle: 'Support / resistance sync logs', srLogsDescription: '20-day support / resistance levels are synced automatically before market open; trigger prices update when levels change.', srLogsEmpty: 'No sync logs yet', srValueChange: '{{old}} → {{new}}',
+    srPanel: { title: 'Automatic support / resistance alerts', description: 'On trading days at 09:15, watchlist trigger prices are refreshed from 20-day support / resistance levels: alert when price falls below support or rises above resistance. You can also sync manually and review logs here.', ruleCount: '{{count}} follow rules generated', lastSync: 'Last sync {{time}}', autoSchedule: 'Automatic: trading days at 09:15', syncNow: 'Sync S/R now', viewLogs: 'View sync logs' },
+    srStatuses: { created: 'Created', updated: 'Updated', unchanged: 'Unchanged', error: 'Error', opted_out: 'Skipped (deleted by user)' },
+  },
+  taskCenter: {
+    title: 'Task center', description: 'See every task in one place and manually run system scheduled jobs', refresh: 'Refresh',
+    loadFailed: 'Load failed', emptyTitle: 'No tasks', emptyDescription: 'There are no tasks to display',
+    groupEmpty: 'No tasks in this group', groupError: 'This group failed to load; other groups are unaffected', viewGroup: 'View',
+    run: 'Run', history: 'History', queued: 'Queued for background execution', runDone: 'Execution complete', runFailed: 'Execution failed',
+    resultTitle: '{{name}} · Result', resultDescription: 'Result of this manual run',
+    disabled: 'Disabled', running: 'Running', notRegistered: 'Not registered', idle: 'Idle',
+    schedule: 'Schedule', lastRun: 'Last run', nextRun: 'Next run',
   },
   dashboard: {
     title: 'What to watch today', loading: 'Loading…', noHoldings: 'No holdings yet. Add holdings to see today’s P&L and portfolio trend.', todayPnl: 'Today P&L', unrealized: 'Unrealized P&L', excess60: '60-day excess', position: 'Position', portfolioPage: 'Portfolio →', important: 'Important today', importantHint: 'What to watch in your holdings and watchlist', shareImage: 'Share image', noEventsTodo: 'No moves or triggers today ✓ · To-do:', addAlert: 'Add alert', expiring: 'Expiring', noSignal: 'No notable moves or signals today ✓', health: 'Portfolio health', scorecard: 'Scorecard', healthImage: 'Health card', noHoldingsHealth: 'No holdings yet. Add holdings to see risk and benchmark performance.', myPortfolio: 'My portfolio', excess: 'Excess', benchmarkCalculating: 'Calculating benchmark comparison… (loading all holding candles, about 1 minute)', benchmarkInsufficient: 'Not enough data to calculate benchmark comparison', benchmarkFailed: 'Benchmark comparison failed (timeout or network error)', retry: 'Retry', holdings: '{{count}} holdings · largest position', leader: 'Leader', laggard: 'Drag', noRisk: '✓ No material concentration or distribution risk detected', aiChecking: 'AI health check…', aiReport: 'AI health report', opportunities: 'Featured opportunities', opportunitiesPage: 'Open opportunities', noOpportunities: 'No active opportunity signals', score: 'Score', collapse: 'Collapse', expand: 'Expand', alertHit: 'Alert hit', holding: 'Holding', watch: 'Watchlist', risk: 'Risk', opportunity: 'Opportunity', refreshed: '{{time}} refreshed', weekday: 'Day {{day}}', alerts: { surge: 'Surge', plunge: 'Plunge', high_volume: 'High volume', breakout: 'Breakout', breakdown: 'Breakdown', limit_up: 'Limit up', limit_down: 'Limit down' }, feed: { alert: 'Alert hit', holding: 'Holding', watch: 'Watchlist', risk: 'Risk', opportunity: 'Opportunity' }, markets: { CN: 'Mainland China', HK: 'Hong Kong', US: 'US' }, indices: { sseComposite: 'SSE Composite', szseComponent: 'SZSE Component', chinext: 'ChiNext', hangSeng: 'Hang Seng Index', nasdaq: 'Nasdaq Composite', dowJones: 'Dow Jones', csi300: 'CSI 300' }, diagnosticAlerts: { single_concentration: 'Single-position concentration is high: largest holding is {{weight}}%', hhi_concentration: 'Portfolio concentration is high (HHI={{hhi}})', too_few_positions: 'Only {{count}} holding; diversification is limited', market_concentration: '{{market}} exposure is high ({{weight}}%)' }, defaultBenchmark: 'CSI 300', briefing: 'Pre/post-market brief' },

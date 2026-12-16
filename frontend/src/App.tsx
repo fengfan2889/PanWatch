@@ -320,6 +320,7 @@ function App() {
               <Route path="/paper-trading" element={<PaperTradingPage />} />
               <Route path="/live-trading" element={<LiveTradingPage />} />
               <Route path="/alerts" element={<PriceAlertsPage />} />
+              <Route path="/price-alerts" element={<Navigate to="/alerts" replace />} />
               <Route path="/assistant" element={<AssistantPage />} />
               <Route path="/assistant/:conversationId" element={<AssistantPage />} />
               <Route path="/datasources" element={<DataSourcesPage />} />

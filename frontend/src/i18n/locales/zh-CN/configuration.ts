@@ -71,7 +71,8 @@ export const configuration = {
     "assistant_awaiting_approval": "有操作等待审批；已读不会执行操作。",
     "agent_completed": "报告已生成，可以查看运行结果。",
     "agent_failed": "Agent 执行失败，可以查看运行记录。",
-    "price_alert_hit": "{{market}}:{{symbol}} 命中规则，价格 {{price}}。"
+    "price_alert_hit": "{{market}}:{{symbol}} 命中规则，价格 {{price}}。",
+    "price_alert_sr_changed": "{{count}} 只股票的支撑/压力位变化超过 1%，已更新提醒区间：{{detail}}"
   },
   "toasts": {
     "assistant_completed": "“{{title}}”已完成",
@@ -81,7 +82,8 @@ export const configuration = {
     "assistant_awaiting_approval": "“{{title}}”等待审批",
     "agent_completed": "“{{title}}”报告已生成",
     "agent_failed": "“{{title}}”执行失败",
-    "price_alert_hit": "“{{title}}”价格提醒已命中"
+    "price_alert_hit": "“{{title}}”价格提醒已命中",
+    "price_alert_sr_changed": "支撑压力位变化 {{count}} 项，点击查看"
   }
 },
   selfCheck: {
@@ -365,7 +367,19 @@ export const configuration = {
     conditions: { price: '价格', change_pct: '涨跌幅%', turnover: '成交额', volume: '成交量', volume_ratio: '量比', and: '且', or: '或' },
     testStatuses: { no_stock: '股票不可用', no_quote: '行情不可用', gated: '不在生效时段', not_matched: '条件未命中', would_trigger: '将触发', duplicated: '重复触发已抑制', triggered: '已触发', unknown: '日历待更新' },
     form: { stock: '股票', selectStock: '选择股票', ruleName: '规则名称', rulePlaceholder: '例如：突破120提醒', conditionRelation: '条件关系', marketHours: '生效时段', tradingOnly: '仅交易时段', always: '交易日全天', cooldown: '冷却（分钟）', dailyLimit: '日上限', repeatMode: '触发模式', repeat: '可重复触发', once: '仅触发一次', invalidExpiry: '请输入有效的当地时间；夏令时切换可能跳过此时间。', expireAt: '到期时间（可选）', selectDate: '选择日期', clear: '清空', today: '今天', neverExpire: '留空表示永不过期', channels: '通知渠道（不选=系统默认）', noChannels: '暂无可用渠道', default: '默认', conditions: '条件列表', addCondition: '添加条件', cancel: '取消', saving: '保存中...', weekdays: { sun: '日', mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六' } },
-    messages: { loadFailed: '加载失败', selectStock: '请选择股票', addCondition: '至少添加一个条件', saved: '规则已保存', saveFailed: '保存失败', toggleFailed: '切换失败', deleteConfirm: '确认删除规则「{{name}}」？', deleted: '已删除', deleteFailed: '删除失败', scanDone: '扫描完成：触发 {{triggered}}，跳过 {{skipped}}', scanFailed: '扫描失败', testDone: '测试完成：{{status}}', testFailed: '测试失败', hitsFailed: '加载命中失败' },
+    messages: { loadFailed: '加载失败', selectStock: '请选择股票', addCondition: '至少添加一个条件', saved: '规则已保存', saveFailed: '保存失败', toggleFailed: '切换失败', deleteConfirm: '确认删除规则「{{name}}」？', deleted: '已删除', deleteFailed: '删除失败', scanDone: '扫描完成：触发 {{triggered}}，跳过 {{skipped}}', scanFailed: '扫描失败', testDone: '测试完成：{{status}}', testFailed: '测试失败', hitsFailed: '加载命中失败', srSyncDone: '同步完成：新建 {{created}}，更新 {{updated}}，异常 {{errors}}', srSyncFailed: '同步失败' },
+    srSupport: '跟随支撑位', srResistance: '跟随压力位', srSync: '同步 S/R', srLogs: '同步日志', srLogsTitle: '支撑压力位同步日志', srLogsDescription: '每日开盘前自动同步 20 日支撑/压力位，价位变化时更新突破阈值。', srLogsEmpty: '暂无同步日志', srValueChange: '{{old}} → {{new}}',
+    srPanel: { title: '自动跟随支撑/压力', description: '交易日 09:15 按自选股的 20 日支撑/压力位刷新触发价：价格跌破支撑位或突破压力位时提醒；也可以在这里手动立即同步并查看日志。', ruleCount: '已生成 {{count}} 条跟随规则', lastSync: '最近同步 {{time}}', autoSchedule: '自动执行：交易日 09:15', syncNow: '立即同步 S/R', viewLogs: '查看同步日志' },
+    srStatuses: { created: '新建', updated: '已更新', unchanged: '未变化', error: '异常', opted_out: '已跳过（用户删除）' },
+  },
+  taskCenter: {
+    title: '任务中心', description: '一处查看系统全部任务，并可手动执行系统调度任务', refresh: '刷新',
+    loadFailed: '加载失败', emptyTitle: '暂无任务', emptyDescription: '当前系统没有可展示的任务',
+    groupEmpty: '该分组暂无任务', groupError: '该分组读取失败，其它分组不受影响', viewGroup: '查看',
+    run: '执行', history: '历史', queued: '已提交后台执行', runDone: '执行完成', runFailed: '执行失败',
+    resultTitle: '{{name}} · 执行结果', resultDescription: '以下为本次手动执行的返回结果',
+    disabled: '已停用', running: '运行中', notRegistered: '未注册', idle: '空闲',
+    schedule: '调度', lastRun: '最近运行', nextRun: '下次运行',
   },
   dashboard: {
     title: '今日该看什么', loading: '加载中…', noHoldings: '暂无持仓，添加持仓后这里展示今日盈亏与组合走势', todayPnl: '今日盈亏', unrealized: '累计浮盈', excess60: '60日超额', position: '仓位', portfolioPage: '持仓页 →', important: '今日要紧事', importantHint: '你的持仓/自选里今天该关注的', shareImage: '分享图', noEventsTodo: '今日暂无异动/触发 ✓ · 待办:', addAlert: '加提醒', expiring: '将到期', noSignal: '今日暂无明显异动或触发信号 ✓', health: '组合体检', scorecard: '成绩单', healthImage: '体检图', noHoldingsHealth: '暂无持仓，添加持仓后这里给风险与相对大盘表现', myPortfolio: '我的组合', excess: '超额', benchmarkCalculating: '基准对比计算中…（需拉全部持仓 K 线，约 1 分钟）', benchmarkInsufficient: '数据不足，暂无法计算基准对比', benchmarkFailed: '基准对比加载失败（超时或网络异常）', retry: '重试', holdings: '持仓 {{count}} 只 · 最大单仓', leader: '领涨', laggard: '拖累', noRisk: '✓ 集中度/分布未见明显风险', aiChecking: 'AI 体检中…', aiReport: 'AI 体检报告', opportunities: '机会精选', opportunitiesPage: '进入机会页', noOpportunities: '暂无活跃机会信号', score: '评分', collapse: '收起', expand: '展开', alertHit: '提醒命中', holding: '持仓', watch: '自选', risk: '风险', opportunity: '机会', refreshed: '{{time}} 已刷新', weekday: '周{{day}}', alerts: { surge: '快速拉升', plunge: '快速跳水', high_volume: '放量异动', breakout: '突破', breakdown: '破位', limit_up: '涨停', limit_down: '跌停' }, feed: { alert: '提醒命中', holding: '持仓', watch: '自选', risk: '风险', opportunity: '机会' }, markets: { CN: 'A 股', HK: '港股', US: '美股' }, indices: { sseComposite: '上证指数', szseComponent: '深证成指', chinext: '创业板指', hangSeng: '恒生指数', nasdaq: '纳斯达克', dowJones: '道琼斯', csi300: '沪深300' }, diagnosticAlerts: { single_concentration: '单仓集中度过高：最大持仓占 {{weight}}%', hhi_concentration: '组合高度集中（HHI={{hhi}}）', too_few_positions: '持仓数过少（{{count}} 只），分散不足', market_concentration: '{{market}}市场占比过高（{{weight}}%）' }, defaultBenchmark: '沪深300', briefing: '盘前/盘后简报' },

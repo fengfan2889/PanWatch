@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, time, timedelta, timezone as utc_timezone
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -93,6 +94,10 @@ def _to_response(rule: PriceAlertRule) -> dict:
         "name": rule.name,
         "enabled": rule.enabled,
         "condition_group": rule.condition_group or {},
+        "sr_kind": rule.sr_kind or "",
+        "sr_band_pct": float(rule.sr_band_pct or 0.0),
+        "sr_last_value": rule.sr_last_value,
+        "sr_last_sync_at": _format_datetime(rule.sr_last_sync_at) or None,
         "market_hours_mode": rule.market_hours_mode,
         "cooldown_minutes": rule.cooldown_minutes,
         "max_triggers_per_day": rule.max_triggers_per_day,
@@ -273,3 +278,76 @@ async def scan_alert_rules(dry_run: bool = False, bypass_market_hours: bool = Tr
     return await ENGINE.scan_once(
         dry_run=dry_run, bypass_market_hours=bypass_market_hours
     )
+
+
+@router.get("/sr/logs")
+def list_sr_sync_logs(limit: int = 100, db: Session = Depends(get_db)):
+    """查询自动 S/R 同步日志（最近优先）。"""
+    from src.platform.persistence.models import PriceAlertSrSyncLog
+
+    rows = (
+        db.query(PriceAlertSrSyncLog)
+        .order_by(PriceAlertSrSyncLog.synced_at.desc(), PriceAlertSrSyncLog.id.desc())
+        .limit(max(1, min(int(limit), 500)))
+        .all()
+    )
+    return [
+        {
+            "id": row.id,
+            "stock_id": row.stock_id,
+            "rule_id": row.rule_id,
+            "sr_kind": row.sr_kind,
+            "status": row.status,
+            "old_value": row.old_value,
+            "new_value": row.new_value,
+            "old_lower": row.old_lower,
+            "old_upper": row.old_upper,
+            "new_lower": row.new_lower,
+            "new_upper": row.new_upper,
+            "change_pct": row.change_pct,
+            "source": row.source,
+            "message": row.message,
+            "synced_at": _format_datetime(row.synced_at),
+        }
+        for row in rows
+    ]
+
+
+@router.get("/sr/preview")
+def preview_sr_levels(symbol: str, market: str = "CN", db: Session = Depends(get_db)):
+    """预览指定股票的 20 日支撑/压力位与突破方向。"""
+    from src.modules.market.price_alert_sr_service import SR_OPERATORS, _fetch_levels
+
+    stock = db.query(Stock).filter(Stock.symbol == symbol, Stock.market == market.upper()).first()
+    if stock is None:
+        raise api_error(404, "price_alert_stock_not_found", "股票不存在")
+    fetched = _fetch_levels(stock)
+    levels = fetched.get("levels") or {}
+    out: dict[str, Any] = {
+        "symbol": symbol,
+        "market": market.upper(),
+        "asof": fetched.get("asof"),
+        "error": fetched.get("error"),
+    }
+    for kind in ("support", "resistance"):
+        out[kind] = levels.get(kind)
+        out[f"{kind}_operator"] = SR_OPERATORS[kind]
+    return out
+
+
+@router.post("/sr/sync")
+def sync_sr_rules(dry_run: bool = False, db: Session = Depends(get_db)):
+    """手动触发一次自动 S/R 同步；dry_run 时不写入数据库。"""
+    from src.modules.market.price_alert_sr_service import sync_once
+
+    if dry_run:
+        # dry-run 复用同一计算路径，结束时回滚所有写入。
+        try:
+            result = sync_once(db, source="manual")
+        finally:
+            db.rollback()
+        result["dry_run"] = True
+        return result
+    result = sync_once(db, source="manual")
+    db.commit()
+    return result

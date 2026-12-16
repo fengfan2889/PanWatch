@@ -2313,6 +2313,57 @@ def _m142_account_cash_flows(conn: Connection) -> None:
     )
 
 
+def _m144_price_alert_auto_sr(conn: Connection) -> None:
+    """价格提醒自动跟随支撑/压力：规则字段、optout 与同步日志表。"""
+    for column, ddl in (
+        ("sr_kind", "ALTER TABLE price_alert_rules ADD COLUMN sr_kind TEXT NOT NULL DEFAULT ''"),
+        ("sr_band_pct", "ALTER TABLE price_alert_rules ADD COLUMN sr_band_pct FLOAT NOT NULL DEFAULT 1.0"),
+        ("sr_last_value", "ALTER TABLE price_alert_rules ADD COLUMN sr_last_value FLOAT"),
+        ("sr_last_sync_at", "ALTER TABLE price_alert_rules ADD COLUMN sr_last_sync_at DATETIME"),
+    ):
+        _add_column_if_missing(conn, "price_alert_rules", column, ddl)
+
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS price_alert_sr_optouts (
+                stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+                sr_kind TEXT NOT NULL,
+                PRIMARY KEY (stock_id, sr_kind)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS price_alert_sr_sync_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+                rule_id INTEGER,
+                sr_kind TEXT NOT NULL,
+                status TEXT NOT NULL,
+                old_value FLOAT,
+                new_value FLOAT,
+                old_lower FLOAT,
+                old_upper FLOAT,
+                new_lower FLOAT,
+                new_upper FLOAT,
+                change_pct FLOAT,
+                source TEXT NOT NULL DEFAULT 'daily',
+                message TEXT NOT NULL DEFAULT '',
+                synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+    )
+    for name, ddl in (
+        ("ix_price_alert_sr_sync_log_time", "CREATE INDEX ix_price_alert_sr_sync_log_time ON price_alert_sr_sync_logs (synced_at, id)"),
+        ("ix_price_alert_sr_sync_log_stock", "CREATE INDEX ix_price_alert_sr_sync_log_stock ON price_alert_sr_sync_logs (stock_id, sr_kind)"),
+    ):
+        _create_index_if_missing(conn, name, ddl)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(101, "agent_config_kind_and_visibility", _m101_agent_config_kind),
     Migration(102, "backfill_agent_kind_data", _m102_backfill_agent_kind),
@@ -2356,6 +2407,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(140, "account_live_trading_link", _m140_account_live_trading_link),
     Migration(141, "live_tx_fee_components", _m141_live_tx_fee_components),
     Migration(142, "account_cash_flows", _m142_account_cash_flows),
+    Migration(144, "price_alert_auto_sr", _m144_price_alert_auto_sr),
 )
 
 

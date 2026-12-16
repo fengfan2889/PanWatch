@@ -13,7 +13,7 @@ vi.mock('@panwatch/api', () => ({
 }))
 const summary = { unread_count: 0, pending_action_count: 0, observed_id: 0 }
 const notice = (id: number, source: NotificationItem['source'] = 'assistant'): NotificationItem => ({ id, source, event_type: source === 'assistant' ? 'assistant_completed' : source === 'agent' ? 'agent_completed' : 'price_alert_hit', severity: 'info', attention: 'informational', title: '后台研究', template_key: source === 'assistant' ? 'assistant_completed' : source === 'agent' ? 'agent_completed' : 'price_alert_hit', template_params: {}, group_key: '', toast_eligible: true, occurred_at: '2026-09-30T00:00:00Z', read_at: null, resolved_at: null, expires_at: null, archived_at: null, action_required: false, available: true, actions: source === 'assistant' ? [{ kind: 'assistant_conversation', conversation_id: 1 }] : [{ kind: 'agent_run', run_id: 1 }] })
-function Page({ mobile = false }: { mobile?: boolean }) { const location = useLocation(); return <><NotificationBell mobile={mobile} /><p data-testid="path">{location.pathname}</p></> }
+function Page({ mobile = false }: { mobile?: boolean }) { const location = useLocation(); return <><NotificationBell mobile={mobile} /><p data-testid="path">{location.pathname}</p><p data-testid="search">{location.search}</p></> }
 function show(path = '/portfolio', mobile = false) { return render(<MemoryRouter initialEntries={[path]}><NotificationProvider><Page mobile={mobile} /></NotificationProvider></MemoryRouter>) }
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear()
@@ -142,6 +142,29 @@ describe('global notifications', () => {
     await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/assistant/1'))
     expect(notificationsApi.target).toHaveBeenCalledWith(1001)
     await waitFor(() => expect(notificationsApi.read).toHaveBeenCalledWith({ ids: [1001] }))
+  })
+
+  it('opens the price-alert page from an S/R sync notification', async () => {
+    const item = {
+      ...notice(1030, 'market'),
+      event_type: 'price_alert_sr_changed' as const,
+      template_key: 'price_alert_sr_changed',
+      template_params: { count: 3, detail: '601138 支撑: 35.60 -> 37.00', date: '2026-12-16' },
+      actions: [{ kind: 'price_alert_sr_sync' as const, date: '2026-12-16' }],
+    }
+    vi.mocked(notificationsApi.summary).mockResolvedValue({ ...summary, unread_count: 1, observed_id: item.id })
+    vi.mocked(notificationsApi.list).mockResolvedValue({ items: [item], next_cursor: null, observed_id: item.id })
+    vi.mocked(notificationsApi.target).mockResolvedValue({
+      kind: 'price_alert_sr_sync', date: '2026-12-16', title: '支撑压力位变化',
+      template_params: {}, occurred_at: item.occurred_at,
+    })
+    show()
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+    expect(toast.mock.calls[0][0]).toBe('支撑压力位变化 3 项，点击查看')
+    await act(async () => { await toast.mock.calls[0][2].onClick() })
+    await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/alerts'))
+    expect(screen.getByTestId('search').textContent).toBe('?srLog=1')
+    expect(notificationsApi.target).toHaveBeenCalledWith(item.id)
   })
 
   it('marks visible approval read but does not approve or execute anything', async () => {

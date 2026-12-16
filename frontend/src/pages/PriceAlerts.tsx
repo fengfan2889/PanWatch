@@ -1,7 +1,7 @@
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Plus, RefreshCw, Play, Trash2, BarChart3, BellRing } from 'lucide-react'
+import { Plus, RefreshCw, Play, Trash2, BarChart3, BellRing, TrendingUp } from 'lucide-react'
 import { fetchAPI, stocksApi, type NotifyChannel } from '@panwatch/api'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@panwatch/base-ui/components/ui/dialog'
@@ -51,6 +51,10 @@ interface AlertRule {
     op: RuleOp
     items: AlertConditionItem[]
   }
+  sr_kind: '' | 'support' | 'resistance'
+  sr_band_pct: number
+  sr_last_value: number | null
+  sr_last_sync_at: string | null
   market_hours_mode: 'always' | 'trading_only'
   cooldown_minutes: number
   max_triggers_per_day: number
@@ -69,6 +73,24 @@ interface AlertHit {
   notify_success: boolean
   notify_error: string
   deliveries: Delivery[]
+}
+
+interface SrSyncLog {
+  id: number
+  stock_id: number
+  rule_id: number | null
+  sr_kind: 'support' | 'resistance'
+  status: string
+  old_value: number | null
+  new_value: number | null
+  old_lower: number | null
+  old_upper: number | null
+  new_lower: number | null
+  new_upper: number | null
+  change_pct: number | null
+  source: string
+  message: string
+  synced_at: string
 }
 
 const DEFAULT_FORM: PriceAlertFormState = {
@@ -126,9 +148,21 @@ export default function PriceAlertsPage() {
   const [health, setHealth] = useState<MonitoringHealth | null>(null)
   const [retryingId, setRetryingId] = useState<number | null>(null)
   const [scanRunning, setScanRunning] = useState(false)
-  const [prefillDone, setPrefillDone] = useState(false)
+  const [srLogsOpen, setSrLogsOpen] = useState(false)
+  const [srLogs, setSrLogs] = useState<SrSyncLog[]>([])
+  const [srSyncing, setSrSyncing] = useState(false)
+  const handledSearchRef = useRef<string | null>(null)
+  const handledSrLogRef = useRef<string | null>(null)
 
   const stockOptions = useMemo(() => stocks, [stocks])
+  const srRuleCount = useMemo(() => rules.filter(r => Boolean(r.sr_kind)).length, [rules])
+  const srLastSyncAt = useMemo(() => {
+    const times = rules
+      .map(r => r.sr_last_sync_at)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+    return times.length ? times[times.length - 1] : null
+  }, [rules])
 
   const load = async () => {
     setLoading(true)
@@ -155,17 +189,38 @@ export default function PriceAlertsPage() {
   }, [])
 
   useEffect(() => {
-    if (prefillDone) return
-    if (loading) return
-    const params = new URLSearchParams(location.search || '')
-    if (!params.toString()) {
-      setPrefillDone(true)
-      return
+    const search = location.search || ''
+    if (handledSrLogRef.current === search) return
+    handledSrLogRef.current = search
+    const params = new URLSearchParams(search)
+    if (params.get('srLog') === '1') {
+      setSrLogsOpen(true)
+      void openSrLogs()
     }
+    // openSrLogs 每次渲染都会重建；这里只按 URL 变化触发，避免重复拉取日志。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search])
+
+  useEffect(() => {
+    if (loading) return
+    const search = location.search || ''
+    if (handledSearchRef.current === search) return
+    handledSearchRef.current = search
+
+    const params = new URLSearchParams(search)
     const qStockId = Number(params.get('stock_id') || 0)
     const qSymbol = String(params.get('symbol') || '').trim().toUpperCase()
     const qMarket = String(params.get('market') || '').trim().toUpperCase() || 'CN'
     const qName = String(params.get('name') || '').trim()
+    const hasStockPrefill = qStockId > 0 || Boolean(qSymbol) || Boolean(qName)
+
+    // 侧边栏菜单会切回不带参数的 /alerts；此时若新建弹窗还开着，应自动收起，
+    // 否则用户会误以为“价格提醒”菜单就是新建规则弹窗。
+    if (!hasStockPrefill) {
+      setFormOpen(false)
+      setEditingId(null)
+      return
+    }
 
     const openWithStock = async () => {
       let target = stocks.find(s => qStockId > 0 ? s.id === qStockId : (s.symbol === qSymbol && s.market === qMarket))
@@ -184,10 +239,11 @@ export default function PriceAlertsPage() {
         name: target ? `${target.name} ${alertT('title')}` : (qName ? `${qName} ${alertT('title')}` : ''),
       })
       setFormOpen(true)
-      setPrefillDone(true)
     }
-    openWithStock()
-  }, [loading, location.search, prefillDone, stockOptions, stocks])
+    void openWithStock()
+    // alertT/openWithStock 随渲染重建；只按数据和 URL 变化触发，避免重复打开弹窗。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, location.search, stockOptions, stocks])
 
   const retryDelivery = async (delivery: Delivery) => {
     // Keep one modal active while asking. Sibling modal layers can otherwise
@@ -295,6 +351,29 @@ export default function PriceAlertsPage() {
     }
   }
 
+  const openSrLogs = async () => {
+    try {
+      const data = await fetchAPI<SrSyncLog[]>('/price-alerts/sr/logs?limit=200')
+      setSrLogs(data || [])
+    } catch (e) {
+      toast(e instanceof Error ? e.message : alertT('messages.loadFailed'), 'error')
+    }
+  }
+
+  const runSrSync = async () => {
+    setSrSyncing(true)
+    try {
+      const res = await fetchAPI<{ created: number; updated: number; unchanged: number; errors: number; notifications: number }>('/price-alerts/sr/sync', { method: 'POST' })
+      toast(alertT('messages.srSyncDone', { created: res?.created || 0, updated: res?.updated || 0, errors: res?.errors || 0 }), 'success')
+      await load()
+      await openSrLogs()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : alertT('messages.srSyncFailed'), 'error')
+    } finally {
+      setSrSyncing(false)
+    }
+  }
+
   const testRule = async (r: AlertRule) => {
     try {
       const res = await fetchAPI<any>(`/price-alerts/${r.id}/test`, { method: 'POST' })
@@ -325,6 +404,34 @@ export default function PriceAlertsPage() {
         <h1 className="text-[20px] md:text-[22px] font-bold text-foreground tracking-tight">{alertT('title')}</h1>
         <p className="text-[12px] md:text-[13px] text-muted-foreground mt-0.5 md:mt-1">{alertT('description')}</p>
       </div>
+
+      <section id="auto-sr" className="card p-4 mb-4 border-primary/20 bg-primary/5" aria-label={alertT('srPanel.title')}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <TrendingUp className="w-4 h-4" />
+              </span>
+              <h2 className="text-sm font-semibold">{alertT('srPanel.title')}</h2>
+              <span className="text-[11px] px-2 py-0.5 rounded bg-primary/10 text-primary">{alertT('srPanel.autoSchedule')}</span>
+            </div>
+            <p className="mt-2 text-[12px] text-muted-foreground">{alertT('srPanel.description')}</p>
+            <p className="mt-1 text-[11px] text-muted-foreground/80">
+              {alertT('srPanel.ruleCount', { count: srRuleCount })} · {alertT('srPanel.lastSync', { time: fmt(srLastSyncAt) })}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button variant="secondary" size="sm" className="h-9" onClick={() => { setSrLogsOpen(true); void openSrLogs() }}>
+              <BarChart3 className="w-4 h-4" />
+              {alertT('srPanel.viewLogs')}
+            </Button>
+            <Button size="sm" className="h-9" onClick={runSrSync} disabled={srSyncing}>
+              {srSyncing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              {alertT('srPanel.syncNow')}
+            </Button>
+          </div>
+        </div>
+      </section>
 
       <div className="card p-4 mb-4 flex items-center justify-between gap-2">
         <div className="text-[12px] text-muted-foreground">{alertT('ruleCount', { count: rules.length })}</div>
@@ -372,6 +479,7 @@ export default function PriceAlertsPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[14px] font-semibold">{r.name || `${r.stock_name} ${alertT('title')}`}</span>
                     <span className="text-[11px] px-2 py-0.5 rounded bg-accent/50 text-muted-foreground">{r.market}:{r.stock_symbol}</span>
+                    {r.sr_kind && <span className="text-[11px] px-2 py-0.5 rounded bg-primary/15 text-primary">{alertT(r.sr_kind === 'support' ? 'srSupport' : 'srResistance')} · {r.sr_kind === 'support' ? '<' : '>'} {r.sr_last_value != null ? r.sr_last_value.toFixed(2) : '--'}</span>}
                     <span className={`text-[11px] px-2 py-0.5 rounded ${r.enabled ? 'bg-emerald-500/15 text-emerald-500' : 'bg-muted text-muted-foreground'}`}>{r.enabled ? alertT('enabled') : alertT('paused')}</span>
                   </div>
                   <div className="mt-2 text-[12px] text-muted-foreground">
@@ -451,6 +559,38 @@ export default function PriceAlertsPage() {
                 <div className="mt-2 text-[11px] bg-accent/20 rounded p-2 font-mono overflow-x-auto scrollbar">
                   {JSON.stringify(h.trigger_snapshot || {}, null, 2)}
                 </div>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={srLogsOpen} onOpenChange={setSrLogsOpen}>
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>{alertT('srLogsTitle')}</DialogTitle>
+            <DialogDescription>{alertT('srLogsDescription')}</DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto scrollbar space-y-2">
+            {srLogs.length === 0 ? (
+              <div className="text-[12px] text-muted-foreground text-center py-6">{alertT('srLogsEmpty')}</div>
+            ) : srLogs.map(log => (
+              <div key={log.id} className="rounded border border-border/40 p-3 text-xs space-y-1 break-words">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">#{log.stock_id} · {alertT(log.sr_kind === 'support' ? 'srSupport' : 'srResistance')}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-accent/50 text-muted-foreground">{alertT(`srStatuses.${log.status}`)}</span>
+                  <span className="text-muted-foreground">{fmt(log.synced_at)} · {log.source}</span>
+                </div>
+                {(log.old_value != null || log.new_value != null) && (
+                  <p className="text-muted-foreground">
+                    {alertT('srValueChange', { old: log.old_value != null ? log.old_value.toFixed(2) : '--', new: log.new_value != null ? log.new_value.toFixed(2) : '--' })}
+                    {log.change_pct != null && ` · ${log.change_pct.toFixed(2)}%`}
+                  </p>
+                )}
+                {(log.new_lower != null && log.new_upper != null) && (
+                  <p className="text-muted-foreground font-mono">[{log.new_lower}, {log.new_upper}]</p>
+                )}
+                {log.message && <p className="text-muted-foreground">{log.message}</p>}
               </div>
             ))}
           </div>
