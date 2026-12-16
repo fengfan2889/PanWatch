@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import threading
 import time
@@ -27,18 +27,31 @@ kline_source = fetch_source
 
 
 # ── K线按市场状态缓存 ──────────────────────────────────────────────────────
-# 日K一天只定稿一次(收盘后),但调度任务每轮都逐只重新联网拉 → 批量突发触发限流。
-# 交易时段用短 TTL(末根K线盘中会动),收盘后用长 TTL(数据已定稿,无需重复拉)。
+# 日K一天只定稿一次,但调度任务每轮都逐只重新联网拉,批量突发很容易触发限流。
+# 缓存按市场状态分三档:盘中短 TTL、收盘后 30 分钟观察期短 TTL、观察期后活到下一开盘。
+# 缓存只在本进程内存,服务重启会清空;这是为了削峰,不是持久化日K存储。
 _KLINE_CACHE: dict[str, tuple[float, int, list["KlineData"]]] = {}
+
+# 180 秒(3 分钟):盘中最后一根 K 线仍会随成交变化,太短会打爆源,太长会明显滞后。
 _KLINE_TTL_TRADING_S = 180
+
+# 收盘后 30 分钟内供应商可能修正最后一根K线或结算价,先沿用盘中短 TTL 观察;
+# 30 分钟后数据视为定稿,改用「下一开盘」作为失效点,避免整夜反复请求。
+_POST_CLOSE_GRACE_S = 30 * 60
+
+# 1800 秒(30 分钟):仅作兜底。交易日历不可用时不能无限缓存,否则停牌复牌/节假日可能用到陈旧数据。
 _KLINE_TTL_CLOSED_S = 1800
 
 # 失败负缓存:源短暂故障(Server disconnected/限流)时,冷却窗口内不再联网。
 # 复活的批量消费者(entry_candidates/strategy_engine/backtest/组合归因)会并发地
 # 对同一批标的取数,空结果若不缓存则每个消费者每轮都重复打爆数据源。
 _FAIL_UNTIL: dict[str, float] = {}
-_FAIL_COOLDOWN_S = 60.0  # 交易时段:短冷却,便于尽快重试
-_FAIL_COOLDOWN_CLOSED_S = 900.0  # 收盘后:数据已定稿,失败/不足时长冷却,避免批量任务反复刷屏
+
+# 60 秒(1 分钟):交易时段短冷却,便于尽快重试瞬时故障。
+_FAIL_COOLDOWN_S = 60.0
+
+# 900 秒(15 分钟):收盘后数据已定稿,失败/不足时拉长冷却,避免批量任务反复刷屏。
+_FAIL_COOLDOWN_CLOSED_S = 900.0
 
 
 def _fail_cooldown(market: MarketCode) -> float:
@@ -67,13 +80,51 @@ def _get_fetch_lock(cache_key: str) -> threading.Lock:
         return lk
 
 
+def _utc_now() -> datetime:
+    """统一取 UTC 时钟，便于测试固定时间。"""
+    return datetime.now(timezone.utc)
+
+
 def _kline_cache_ttl(market: MarketCode) -> float:
+    """按市场状态返回 K 线缓存秒数。
+
+    盘中及收盘后 30 分钟观察期用短 TTL；观察期结束后到下一开盘前用长 TTL。
+
+    Args:
+        market (MarketCode): 市场代码，用于取本地时区和交易时段。
+
+    Returns:
+        float: 缓存有效秒数。交易日历不可用时使用兜底 TTL。
+    """
     try:
         md = MARKETS.get(market)
         if md and md.is_trading_time():
             return _KLINE_TTL_TRADING_S
-    except Exception:
-        pass
+
+        from src.platform.scheduling.trading_calendar import (
+            market_status,
+            next_eligible_time,
+            trading_sessions,
+        )
+
+        now = _utc_now()
+
+        # 收盘后 30 分钟内仍可能修正最后一根 K 线，不能立刻切到长缓存。
+        # 午间休市不算「收盘后」，trade_calendar 会返回 break，直接进入下一开盘逻辑。
+        if market_status(market, now) == "after_hours":
+            local = now.astimezone(md.get_tz()) if md is not None else now
+            sessions = trading_sessions(market, local.date())
+            if sessions:
+                close_at = datetime.combine(local.date(), sessions[-1].end, tzinfo=local.tzinfo)
+                if local < close_at + timedelta(seconds=_POST_CLOSE_GRACE_S):
+                    return _KLINE_TTL_TRADING_S
+
+        opening = next_eligible_time(market, now, trading_hours_only=True)
+        if opening is not None:
+            # 1 秒下限：恰好卡在开盘边界时不能返回 0，否则每个消费者都会重新打数据源。
+            return max(1.0, (opening - now).total_seconds())
+    except Exception as exc:
+        logger.debug("计算下一开盘时间失败，K线缓存走兜底 TTL market=%s: %s", market, exc)
     return _KLINE_TTL_CLOSED_S
 
 

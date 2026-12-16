@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta, timezone
+from types import SimpleNamespace
+
 from src.platform.marketdata.collectors.market_http import fetch_source
 from src.platform.marketdata.collectors import kline_collector
 from src.platform.marketdata.models import MarketCode
@@ -108,3 +111,91 @@ def test_fetch_source_is_visible_to_marketdata_package(monkeypatch):
 
     with fetch_source("outcome_eval"):
         assert source_suffix() == " [src=outcome_eval]"
+
+
+def _patch_after_close(monkeypatch, *, utc_hour: int, utc_minute: int) -> datetime:
+    """固定到 A 股收盘后的某个 UTC 时刻，隔离真实时钟与交易日历。"""
+    from src.platform.marketdata.models import TradingSession
+    from src.platform.scheduling import trading_calendar
+
+    monkeypatch.setattr(
+        kline_collector.MARKETS[MarketCode.CN],
+        "is_trading_time",
+        lambda *_args, **_kwargs: False,
+    )
+    monkeypatch.setattr(
+        trading_calendar,
+        "market_status",
+        lambda *_args, **_kwargs: "after_hours",
+    )
+    monkeypatch.setattr(
+        trading_calendar,
+        "trading_sessions",
+        lambda *_args, **_kwargs: [TradingSession(time(9, 30), time(15, 0))],
+    )
+    fixed = datetime(2026, 12, 16, utc_hour, utc_minute, tzinfo=timezone.utc)
+    monkeypatch.setattr(kline_collector, "_utc_now", lambda: fixed)
+    return fixed
+
+
+def test_kline_cache_ttl_trading_stays_short(monkeypatch):
+    """盘中末根 K 线仍在变化，缓存必须保持 3 分钟短 TTL。"""
+    monkeypatch.setattr(
+        kline_collector.MARKETS[MarketCode.CN],
+        "is_trading_time",
+        lambda *_args, **_kwargs: True,
+    )
+
+    assert kline_collector._kline_cache_ttl(MarketCode.CN) == 180
+
+
+def test_kline_cache_ttl_keeps_short_ttl_within_30min_after_close(monkeypatch):
+    """收盘后 30 分钟内供应商仍可能修正末根 K 线，继续用短 TTL。"""
+    _patch_after_close(monkeypatch, utc_hour=7, utc_minute=10)  # 本地 15:10
+
+    assert kline_collector._kline_cache_ttl(MarketCode.CN) == 180
+
+
+def test_kline_cache_ttl_uses_next_open_after_30min_grace(monkeypatch):
+    """收盘 30 分钟后日 K 视为定稿，缓存延到下一次开盘。"""
+    from src.platform.scheduling import trading_calendar
+
+    fixed = _patch_after_close(monkeypatch, utc_hour=7, utc_minute=31)  # 本地 15:31
+    monkeypatch.setattr(
+        trading_calendar,
+        "next_eligible_time",
+        lambda market, dt, *, trading_hours_only: dt + timedelta(hours=15, minutes=59),
+    )
+
+    ttl = kline_collector._kline_cache_ttl(MarketCode.CN)
+
+    assert fixed is not None
+    assert ttl == 57540  # 15h59m
+
+
+def test_closed_cache_survives_until_next_open(monkeypatch):
+    """观察期后的正缓存应跨过收盘时段，直到下一次开盘才失效。"""
+    from src.platform.scheduling import trading_calendar
+
+    fixed = _patch_after_close(monkeypatch, utc_hour=7, utc_minute=31)
+    start = fixed.timestamp()
+    monkeypatch.setattr(
+        trading_calendar,
+        "next_eligible_time",
+        lambda market, dt, *, trading_hours_only: dt + timedelta(hours=1),
+    )
+    fake_now = {"value": start}
+
+    def fake_time_value() -> float:
+        return fake_now["value"]
+
+    monkeypatch.setattr(kline_collector, "time", SimpleNamespace(time=fake_time_value))
+    monkeypatch.setattr(kline_collector, "_KLINE_CACHE", {})
+    kline_collector._KLINE_CACHE["CN:600519"] = (start, 130, _mk_bars(130))
+    collector = kline_collector.KlineCollector(MarketCode.CN)
+
+    fake_now["value"] = start + 1800
+    assert collector._cache_hit("CN:600519", 120) is not None
+
+    fake_now["value"] = start + 3700
+    assert collector._cache_hit("CN:600519", 120) is None
