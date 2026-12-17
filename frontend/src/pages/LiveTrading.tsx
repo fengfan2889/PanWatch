@@ -797,7 +797,7 @@ export default function LiveTradingPage() {
   const handleFlipTx = async (tx: Transaction) => {
     const target = tx.direction === 'buy' ? '卖出' : '买入'
     if (!(await confirmAction(
-      `将 ${tx.stock_symbol} ${tx.trade_date} 这笔${tx.direction === 'buy' ? '买入' : '卖出'}改为${target}？金额不变，将只重算 ${tx.stock_symbol} 的持仓与交易。`,
+      `将 ${tx.stock_symbol} ${tx.trade_date} 这笔${tx.direction === 'buy' ? '买入' : '卖出'}改为${target}？价格/数量/费用不变，金额按新方向重算，将只重算 ${tx.stock_symbol} 的持仓与交易。`,
       { destructive: true },
     ))) return
     setTxMutating(tx.id)

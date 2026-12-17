@@ -119,6 +119,28 @@ def find_portfolio_account(db: Session, live_account_id: int) -> Account | None:
     return None
 
 
+def trade_cash_amount(direction: str, price: float, quantity: int, fees: float) -> float:
+    """按方向计算含费用的实际现金收付金额。
+
+    买入为成交额加费用，卖出为成交额减费用；与「记一笔」落库口径一致。
+    改方向时不能直接复用旧方向的 amount，必须按新方向重算，否则费用会被
+    多记或漏记。
+
+    Args:
+        direction (str): 交易方向，`buy` 或 `sell`；非 `buy` 按卖出处理。
+        price (float): 成交价格。
+        quantity (int): 成交数量。
+        fees (float): 费用合计。
+
+    Returns:
+        float: 含费用实际收付金额，保留 4 位小数。
+    """
+    turnover = float(price or 0.0) * int(quantity or 0)
+    if direction == "buy":
+        return round(turnover + float(fees or 0.0), 4)
+    return round(turnover - float(fees or 0.0), 4)
+
+
 def apply_trade_cash_effect(
     db: Session,
     live_account_id: int,

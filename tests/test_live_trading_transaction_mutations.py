@@ -176,7 +176,7 @@ def test_delete_last_transaction_of_symbol_clears_only_that_symbol(db):
 
 
 def test_flip_direction_rebuilds_only_that_symbol(db):
-    """买↔卖翻转：金额不变，只重算本股票，另一只股票不受影响。"""
+    """买↔卖翻转：价格/数量/费用不变，amount 按新方向重算，只重算本股票。"""
     acc = _account(db)
     _linked_portfolio(db, acc)
     buy = _tx(db, acc.id, "600519", "buy", 10, 100)
@@ -197,7 +197,8 @@ def test_flip_direction_rebuilds_only_that_symbol(db):
     assert res["ok"] is True
     flipped = db.get(LiveTradingTransaction, buy.id)
     assert flipped.direction == "sell"
-    assert flipped.price == 10 and flipped.quantity == 100 and flipped.amount == 1000.0
+    # 卖出净额 = 10 × 100 - 费用 1 = 999
+    assert flipped.price == 10 and flipped.quantity == 100 and flipped.amount == 999.0
     # 翻成卖出但无买入可配 → 孤儿卖单跳过，600519 无持仓无交易
     assert db.query(LiveTradingPosition).filter_by(stock_symbol="600519").count() == 0
     assert db.query(LiveTradingTrade).filter_by(stock_symbol="600519").count() == 0

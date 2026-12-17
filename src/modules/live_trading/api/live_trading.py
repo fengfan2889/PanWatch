@@ -17,6 +17,7 @@ from src.modules.live_trading.importer import (
     TradeImporter,
     apply_trade_cash_effect,
     fee_components_of,
+    trade_cash_amount,
 )
 from src.modules.live_trading.monitor import check_exits_for_positions, raise_alerts_for_hits
 from src.modules.live_trading import metrics as lt_metrics
@@ -446,21 +447,30 @@ def delete_transaction(transaction_id: int, db: Session = Depends(get_db)):
 
 @router.post("/transactions/{transaction_id}/flip-direction")
 def flip_transaction_direction(transaction_id: int, db: Session = Depends(get_db)):
-    """买入 ↔ 卖出互转，金额/数量/价格/费用不变，随后只重算该股票。"""
+    """买入 ↔ 卖出互转，价格/数量/费用不变，amount 按新方向重算，随后只重算该股票。"""
     tx = db.get(LiveTradingTransaction, transaction_id)
     if tx is None:
         raise HTTPException(status_code=404, detail="流水不存在")
     account_id, symbol = tx.account_id, tx.stock_symbol
     old_direction = tx.direction
-    amount = float(tx.amount or 0.0)
+    old_amount = round(float(tx.amount or 0.0), 4)
+    new_direction = "sell" if old_direction == "buy" else "buy"
+    new_amount = trade_cash_amount(
+        new_direction, float(tx.price or 0.0), int(tx.quantity or 0), float(tx.fees or 0.0)
+    )
+    if new_amount <= 0:
+        raise HTTPException(status_code=400, detail="扣费后金额无效")
     try:
-        tx.direction = "sell" if tx.direction == "buy" else "buy"
+        tx.direction = new_direction
+        tx.amount = new_amount
         db.flush()
-        # 改方向净现金影响：买→卖 +2×amount，卖→买 −2×amount，分两步走既有同步函数。
+        # 先撤销旧方向已入账的现金影响，再按新方向重算的金额入账。
+        # 买入 amount 含费用、卖出 amount 扣费用，复用同一个 amount 做
+        # ±2×amount 会把费用多记 2 倍。
         apply_trade_cash_effect(
-            db, account_id, "sell" if old_direction == "buy" else "buy", amount
+            db, account_id, "sell" if old_direction == "buy" else "buy", old_amount
         )
-        apply_trade_cash_effect(db, account_id, tx.direction, amount)
+        apply_trade_cash_effect(db, account_id, new_direction, new_amount)
         # 只重算这一只股票，与「记一笔」同一口径；流水仍在，无需 allow_empty_symbol
         account = db.get(LiveTradingAccount, account_id)
         importer = TradeImporter(db, account_id)
@@ -518,8 +528,7 @@ def create_manual_transaction(body: dict, db: Session = Depends(get_db)):
         fees += value
     fees = round(fees, 4)
 
-    turnover = price * quantity
-    amount = turnover + fees if direction == "buy" else turnover - fees
+    amount = trade_cash_amount(direction, price, quantity, fees)
     if amount <= 0:
         raise HTTPException(status_code=400, detail="扣费后金额无效")
 

@@ -1682,7 +1682,7 @@ class LiveTradingTransaction(Base):
     direction = Column(String, nullable=False)      # buy / sell
     price = Column(Float, nullable=False, default=0.0)
     quantity = Column(Integer, nullable=False, default=0)
-    amount = Column(Float, default=0.0)             # 成交金额（不含费）
+    amount = Column(Float, default=0.0)             # 含费实际收付：买入=成交额+费用，卖出=成交额-费用
     fees = Column(Float, default=0.0)               # 费用合计（下面七项之和）
     # 费用分项：券商流水里本来就是分开的，存下来才能在流水详情里逐项展示。
     # 历史导入数据由 scripts/backfill_fee_components.py 按券商流水回填。

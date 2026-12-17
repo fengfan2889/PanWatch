@@ -48,7 +48,7 @@
 |---|---|
 | `POST /transactions/manual` | 新增成交后 `apply_trade_cash_effect(buy/sell, amount)` |
 | `DELETE /transactions/{id}` | 删除前取 tx.direction/amount，删除后反向：`buy → +amount`，`sell → -amount` |
-| `POST /transactions/{id}/flip-direction` | 原 buy 翻 sell → `+2×amount`；原 sell 翻 buy → `−2×amount` |
+| `POST /transactions/{id}/flip-direction` | 原方向按旧金额反向回滚，新方向按 `成交额 ± 费用` 重算 `amount` 后入账（买入 `+费用`、卖出 `−费用`） |
 
 所有余额调整与流水写入/删除、重算在同一事务内提交，异常一并 rollback。
 
@@ -74,7 +74,7 @@
 
 1. 记一笔买入 3419 → 对应资金账户余额减少 3419；卖出 4464.76 → 余额增加 4464.76
 2. 删除买入 → 余额回补 3419；删除卖出 → 余额扣回对应金额
-3. 买入翻卖出 → 余额增加 2×amount；卖出翻买入 → 减少 2×amount
+3. 买入翻卖出 → 先撤销买入含费扣款，再按卖出净收入入账；卖出翻买入反之，流水 `amount` 同步按新方向重算（不再多记 2×费用）
 4. 余额调整与流水/重算同事务，异常回滚后余额不变
 5. 找不到关联资金账户时买卖仍成功，只跳过余额同步
 6. 历史校正后线上余额 4181.00，资金流水新增 1 条 edit 记录

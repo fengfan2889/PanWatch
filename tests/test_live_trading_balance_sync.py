@@ -1,7 +1,8 @@
 """实操盘买卖同步持仓页资金账户余额的回归测试。
 
-覆盖：新增买卖按含费用 amount 改余额、删除反向回滚、改方向 ±2×amount、
-账户隔离、找不到关联账户时不影响买卖成功。
+覆盖：新增买卖按含费用 amount 改余额、删除反向回滚、改方向按新方向重算
+含费金额（费用不为 0 时不再多记 2×费用）、账户隔离、找不到关联账户时
+不影响买卖成功。
 """
 
 from __future__ import annotations
@@ -115,6 +116,47 @@ def test_flip_sell_to_buy_deducts_twice(db):
     flip_transaction_direction(res["transaction_id"], db)
     # 卖→买：撤销 +1200 再扣 -1200 → after_sell - 2400
     assert portfolio.available_funds == round(after_sell - 2400.0, 2)
+
+
+def test_flip_buy_to_sell_with_fees_uses_net_sell_amount(db):
+    live, portfolio = _accounts(db, balance=10000.0)
+    res = create_manual_transaction(_manual_body(live.id, "buy", 10.0, 100, {"commission": 5.0}), db)
+    # 买入含费 1005：10000 - 1005 = 8995
+    assert portfolio.available_funds == 8995.0
+
+    flip_transaction_direction(res["transaction_id"], db)
+    tx = db.get(LiveTradingTransaction, res["transaction_id"])
+    # 买→卖：流水金额应改成卖出净收入 1000 - 5 = 995
+    assert tx.direction == "sell"
+    assert tx.amount == 995.0
+    # 余额应等于从一开始就是卖出：10000 + 995 = 10995
+    assert portfolio.available_funds == 10995.0
+
+
+def test_flip_sell_to_buy_with_fees_uses_gross_buy_amount(db):
+    live, portfolio = _accounts(db, balance=10000.0)
+    create_manual_transaction(_manual_body(live.id, "buy", 10.0, 100, {"commission": 5.0}), db)
+    res = create_manual_transaction(_manual_body(live.id, "sell", 12.0, 100, {"commission": 5.0}), db)
+    # 卖出净收入 1200 - 5 = 1195：8995 + 1195 = 10190
+    assert portfolio.available_funds == 10190.0
+
+    flip_transaction_direction(res["transaction_id"], db)
+    tx = db.get(LiveTradingTransaction, res["transaction_id"])
+    # 卖→买：流水金额应改成买入含费 1200 + 5 = 1205
+    assert tx.direction == "buy"
+    assert tx.amount == 1205.0
+    # 余额应等于两笔买入：10000 - 1005 - 1205 = 7790
+    assert portfolio.available_funds == 7790.0
+
+
+def test_delete_after_flip_with_fees_restores_original_balance(db):
+    live, portfolio = _accounts(db, balance=10000.0)
+    res = create_manual_transaction(_manual_body(live.id, "buy", 10.0, 100, {"commission": 5.0}), db)
+    flip_transaction_direction(res["transaction_id"], db)
+
+    delete_transaction(res["transaction_id"], db)
+    # 翻转后 amount 已是卖出净额 995，删除按该金额回滚：10995 - 995 = 10000
+    assert portfolio.available_funds == 10000.0
 
 
 def test_no_linked_account_skips_balance_but_trade_succeeds(db):
