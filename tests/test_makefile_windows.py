@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ def dry_run(*targets: str, environment: dict[str, str] | None = None) -> str:
     return result.stdout
 
 
+@unittest.skipUnless(shutil.which("make"), "GNU make is not installed")
 class WindowsMakefileTests(unittest.TestCase):
     def test_dev_api_uses_windows_virtual_environment_and_command_shell(self):
         output = dry_run("dev-api")

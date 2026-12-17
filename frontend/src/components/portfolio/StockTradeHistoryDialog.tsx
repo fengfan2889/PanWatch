@@ -1073,7 +1073,7 @@ export function StockTradeHistoryDialog({ open, onOpenChange, symbol, name, onRe
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[72vh] overflow-y-auto pr-1">
+        <div className="max-h-[72vh] overflow-y-auto scrollbar pr-1">
           {loading ? (
             <div className="py-12 text-center text-sm text-muted-foreground">{tt('tradeHistoryLoading')}</div>
           ) : orderedRows.length === 0 ? (

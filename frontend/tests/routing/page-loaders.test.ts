@@ -9,8 +9,10 @@ describe('route page loaders', () => {
       'dashboard',
       'gettingStarted',
       'stocks',
+      'cashFlows',
       'opportunities',
       'paperTrading',
+      'liveTrading',
       'assistant',
       'alerts',
       'agents',
@@ -19,6 +21,8 @@ describe('route page loaders', () => {
       'dataSources',
       'settings',
       'analysisDetail',
+      'review',
+      'tasks',
     ])
   })
 
@@ -29,6 +33,10 @@ describe('route page loaders', () => {
 
   it('does not preload an unknown route', () => {
     expect(resolveRouteKey('/missing')).toBeNull()
+  })
+
+  it('resolves the review page', () => {
+    expect(resolveRouteKey('/review')).toBe('review')
   })
 
   it('resolves the recoverable setup page', () => {

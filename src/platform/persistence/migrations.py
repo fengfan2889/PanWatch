@@ -2313,6 +2313,175 @@ def _m142_account_cash_flows(conn: Connection) -> None:
     )
 
 
+def _m143_review_tables(conn: Connection) -> None:
+    """建立复盘模块的 6 张表与默认视图索引。
+
+    ORM 的 create_all 会先于迁移执行，因此这里用 IF NOT EXISTS 保证两条路径
+    （空库 / 已有库）得到相同的列集合；索引名显式写死，避免 ORM 自动命名随版本变化。
+    """
+    statements = (
+        """
+        CREATE TABLE IF NOT EXISTS review_import_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_no VARCHAR(32) NOT NULL UNIQUE,
+            source VARCHAR(12) DEFAULT 'upload',
+            file_count INTEGER DEFAULT 0,
+            total_bytes INTEGER DEFAULT 0,
+            file_manifest JSON DEFAULT '[]',
+            parser_code VARCHAR(32) DEFAULT 'cms_day_v1',
+            import_mode VARCHAR(12) DEFAULT 'auto',
+            data_start_date VARCHAR(10) DEFAULT '',
+            data_end_date VARCHAR(10) DEFAULT '',
+            bars_total_count INTEGER DEFAULT 0,
+            fundamental_stock_count INTEGER DEFAULT 0,
+            row_count INTEGER DEFAULT 0,
+            inserted_count INTEGER DEFAULT 0,
+            updated_count INTEGER DEFAULT 0,
+            skipped_count INTEGER DEFAULT 0,
+            error_count INTEGER DEFAULT 0,
+            rejected_file_count INTEGER DEFAULT 0,
+            adjust_event_count INTEGER DEFAULT 0,
+            fundamental_row_count INTEGER DEFAULT 0,
+            ext_series_count INTEGER DEFAULT 0,
+            status VARCHAR(12) DEFAULT 'pending',
+            error_message TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            finished_at DATETIME
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS review_strategy_configs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            strategy_code VARCHAR(64) NOT NULL UNIQUE,
+            display_name VARCHAR(64) NOT NULL,
+            description TEXT DEFAULT '',
+            buy_rules JSON DEFAULT '[]',
+            sell_rules JSON DEFAULT '[]',
+            panel_code VARCHAR(16) DEFAULT '',
+            params JSON DEFAULT '{}',
+            default_stop_mode VARCHAR(8) DEFAULT 'normal',
+            enabled BOOLEAN DEFAULT 1,
+            display_order INTEGER DEFAULT 100,
+            strategy_version VARCHAR(16) DEFAULT 'v1',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS review_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_id INTEGER REFERENCES review_import_batches(id) ON DELETE SET NULL,
+            trigger_type VARCHAR(16) DEFAULT 'import',
+            scope VARCHAR(12) DEFAULT 'incremental',
+            stock_keys JSON DEFAULT '[]',
+            strategy_codes JSON DEFAULT '[]',
+            status VARCHAR(12) DEFAULT 'queued',
+            total_summaries INTEGER DEFAULT 0,
+            total_daily_points INTEGER DEFAULT 0,
+            failed_stock_keys JSON DEFAULT '[]',
+            error_message TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            started_at DATETIME,
+            finished_at DATETIME
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS review_strategy_summaries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER REFERENCES review_runs(id) ON DELETE SET NULL,
+            stock_code VARCHAR(6) NOT NULL,
+            market VARCHAR(4) NOT NULL,
+            stock_type VARCHAR(8) NOT NULL,
+            stock_key VARCHAR(12) NOT NULL,
+            strategy_code VARCHAR(64) NOT NULL,
+            strategy_version VARCHAR(16) NOT NULL,
+            stop_mode VARCHAR(8) NOT NULL,
+            window_start VARCHAR(10) NOT NULL,
+            window_end VARCHAR(10) NOT NULL,
+            trade_date_count INTEGER DEFAULT 0,
+            strategy_return_pct FLOAT DEFAULT 0,
+            stock_return_pct FLOAT DEFAULT 0,
+            max_drawdown_pct FLOAT DEFAULT 0,
+            stock_max_drawdown_pct FLOAT DEFAULT 0,
+            sharpe FLOAT DEFAULT 0,
+            trade_count INTEGER DEFAULT 0,
+            win_count INTEGER DEFAULT 0,
+            win_rate FLOAT DEFAULT 0,
+            current_status VARCHAR(8) DEFAULT 'flat',
+            current_entry_date VARCHAR(10) DEFAULT '',
+            current_entry_price FLOAT,
+            entry_price_adj FLOAT,
+            score_peak SMALLINT,
+            score_trough SMALLINT,
+            data_quality VARCHAR(12) DEFAULT 'ok',
+            is_best BOOLEAN DEFAULT 0,
+            params_snapshot JSON DEFAULT '{}',
+            computed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME,
+            CONSTRAINT uq_review_summaries_key UNIQUE (stock_key, strategy_code, stop_mode),
+            CONSTRAINT uq_review_summaries_market_code UNIQUE (stock_code, market, strategy_code, stop_mode)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS review_strategy_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            summary_id INTEGER NOT NULL REFERENCES review_strategy_summaries(id) ON DELETE CASCADE,
+            trade_date VARCHAR(10) NOT NULL,
+            strategy_pct FLOAT NOT NULL,
+            stock_pct FLOAT NOT NULL,
+            position INTEGER NOT NULL,
+            score SMALLINT,
+            computed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_review_results_day UNIQUE (summary_id, trade_date)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS review_strategy_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            summary_id INTEGER NOT NULL REFERENCES review_strategy_summaries(id) ON DELETE CASCADE,
+            stock_code VARCHAR(6) NOT NULL,
+            market VARCHAR(4) NOT NULL,
+            stock_type VARCHAR(8) NOT NULL,
+            stock_key VARCHAR(12) NOT NULL,
+            strategy_code VARCHAR(64) NOT NULL,
+            stop_mode VARCHAR(8) NOT NULL,
+            trade_date VARCHAR(10) NOT NULL,
+            direction VARCHAR(4) NOT NULL,
+            price FLOAT NOT NULL,
+            price_adj FLOAT NOT NULL,
+            shares INTEGER DEFAULT 0,
+            reason VARCHAR(16) DEFAULT 'signal',
+            holding_days INTEGER,
+            return_pct FLOAT,
+            equity_after FLOAT,
+            entry_score SMALLINT,
+            exit_score SMALLINT,
+            score_peak SMALLINT,
+            score_trough SMALLINT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+    )
+    for ddl in statements:
+        conn.execute(text(ddl))
+
+    indexes = (
+        ("ix_review_batches_created", "CREATE INDEX ix_review_batches_created ON review_import_batches (created_at)"),
+        ("ix_review_batches_status", "CREATE INDEX ix_review_batches_status ON review_import_batches (status, created_at)"),
+        ("ix_review_configs_enabled", "CREATE INDEX ix_review_configs_enabled ON review_strategy_configs (enabled, display_order)"),
+        ("ix_review_runs_status", "CREATE INDEX ix_review_runs_status ON review_runs (status, created_at)"),
+        ("ix_review_summaries_rank", "CREATE INDEX ix_review_summaries_rank ON review_strategy_summaries (strategy_code, stop_mode, strategy_return_pct)"),
+        ("ix_review_summaries_stock", "CREATE INDEX ix_review_summaries_stock ON review_strategy_summaries (stock_key, strategy_return_pct)"),
+        ("ix_review_summaries_type", "CREATE INDEX ix_review_summaries_type ON review_strategy_summaries (stock_type, strategy_code, stop_mode, strategy_return_pct)"),
+        ("ix_review_summaries_best", "CREATE INDEX ix_review_summaries_best ON review_strategy_summaries (stock_type, is_best, strategy_return_pct)"),
+        ("ix_review_trades_summary", "CREATE INDEX ix_review_trades_summary ON review_strategy_trades (summary_id, trade_date)"),
+        ("ix_review_trades_stock", "CREATE INDEX ix_review_trades_stock ON review_strategy_trades (stock_key, trade_date)"),
+    )
+    for name, ddl in indexes:
+        _create_index_if_missing(conn, name, ddl)
+
+
 def _m144_price_alert_auto_sr(conn: Connection) -> None:
     """价格提醒自动跟随支撑/压力：规则字段、optout 与同步日志表。"""
     for column, ddl in (
@@ -2407,6 +2576,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(140, "account_live_trading_link", _m140_account_live_trading_link),
     Migration(141, "live_tx_fee_components", _m141_live_tx_fee_components),
     Migration(142, "account_cash_flows", _m142_account_cash_flows),
+    Migration(143, "review_tables", _m143_review_tables),
     Migration(144, "price_alert_auto_sr", _m144_price_alert_auto_sr),
 )
 

@@ -87,7 +87,7 @@ export default function VersionBadge({ version, className = '' }: VersionBadgePr
             <DialogDescription>{t('version.description', { current: version })}</DialogDescription>
           </DialogHeader>
 
-          <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
+          <div className="max-h-[60vh] space-y-4 overflow-y-auto scrollbar pr-1">
             {RELEASES.length === 0 && (
               <div className="text-[12px] text-muted-foreground">{t('version.empty')}</div>
             )}

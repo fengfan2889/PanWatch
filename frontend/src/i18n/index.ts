@@ -45,6 +45,7 @@ function applyLocale(locale: string) {
     const metadata = i18n.getResource(normalized, 'common', 'product')
     if (!metadata) return
     document.documentElement.lang = normalized
+    document.title = metadata.pageTitle
     document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute('content', metadata.description)
     document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', metadata.shortTitle)
     document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.setAttribute('href', withBase(normalized === 'zh-CN' ? '/manifest.zh-CN.json' : '/manifest.json'))

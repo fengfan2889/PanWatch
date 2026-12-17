@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -16,12 +18,17 @@ def _mem_db():
     return sessionmaker(bind=engine)()
 
 
+def _recent_date() -> str:
+    """用相对日期避免 90 天默认窗口随时间失效。"""
+    return (date.today() - timedelta(days=30)).strftime("%Y-%m-%d")
+
+
 def _row(horizon: int) -> AgentPredictionOutcome:
     return AgentPredictionOutcome(
         agent_name="daily_report",
         stock_symbol="600000",
         stock_market="CN",
-        prediction_date="2026-08-28",
+        prediction_date=_recent_date(),
         prediction_group_id="group-api-1",
         horizon_days=horizon,
         horizon_unit="trading_days",
@@ -83,7 +90,7 @@ def test_summary_only_counts_trading_day_records():
                 agent_name="daily_report",
                 stock_symbol="000001",
                 stock_market="CN",
-                prediction_date="2026-08-28",
+                prediction_date=_recent_date(),
                 horizon_days=5,
                 horizon_unit="calendar_days_legacy",
                 action="buy",

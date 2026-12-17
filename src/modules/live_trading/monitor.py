@@ -175,13 +175,15 @@ def _send_telegram_batch(alerts: list[LiveTradingAlert]) -> None:
     """批量发送 Telegram 通知。"""
     try:
         from src.platform.notifications.notifier import NotifierManager
-        from src.modules.administration.api.settings import get_app_settings
+        from src.platform.runtime.config import Settings
 
         import telegram
 
-        settings = get_app_settings()
-        bot_token = settings.get("telegram_bot_token") if isinstance(settings, dict) else None
-        chat_id = settings.get("telegram_chat_id") if isinstance(settings, dict) else None
+        # 旧实现跨模块去 administration 取已删除的 get_app_settings，
+        # 运行到这里必然 ImportError；Telegram 凭据现在由平台配置提供。
+        runtime_settings = Settings()
+        bot_token = runtime_settings.notify_telegram_bot_token
+        chat_id = runtime_settings.notify_telegram_chat_id
 
         if not bot_token or not chat_id:
             return

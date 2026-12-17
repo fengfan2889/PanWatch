@@ -23,6 +23,7 @@ from src.modules.administration.api import (
 from src.modules.administration.api.auth import get_current_user
 from src.modules.administration.api.settings import get_app_version
 from src.modules.notifications import api as notifications_api
+from src.modules.tasks import api as tasks_api
 from src.modules.assistant import api as assistant_api
 from src.modules.assistant.task_runner import assistant_task_runner
 from src.modules.assistant.export_jobs import context_export_runner
@@ -45,6 +46,7 @@ from src.modules.research.api import (
     insights,
     recommendations,
 )
+from src.modules.review.api import router as review_router
 from src.modules.strategy.api import factors
 from src.web.method_override import MethodOverrideMiddleware
 from src.web.response import ResponseWrapperMiddleware
@@ -140,6 +142,12 @@ app.include_router(
     tags=["templates"],
     dependencies=protected,
 )
+app.include_router(
+    review_router,
+    prefix="/api/review",
+    tags=["review"],
+    dependencies=protected,
+)
 
 app.include_router(
     discovery.router,
@@ -196,6 +204,7 @@ app.include_router(
 
 
 app.include_router(notifications_api.router, prefix="/api/notifications", tags=["notifications"], dependencies=protected)
+app.include_router(tasks_api.router, prefix="/api/tasks", tags=["tasks"], dependencies=protected)
 
 app.router.on_startup.append(assistant_task_runner.recover_pending)
 app.router.on_startup.append(context_export_runner.recover_pending)

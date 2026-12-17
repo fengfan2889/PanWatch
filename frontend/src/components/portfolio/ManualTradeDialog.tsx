@@ -3,6 +3,7 @@ import { fetchAPI } from '@panwatch/api/client'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Input } from '@panwatch/base-ui/components/ui/input'
 import { Label } from '@panwatch/base-ui/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@panwatch/base-ui/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
@@ -238,29 +239,30 @@ export function ManualTradeDialog({
         <div className="grid grid-cols-2 gap-3 pt-2">
           <div className="space-y-1.5 col-span-2">
             <Label>账户</Label>
-            <select
-              className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
-              value={form.accountId}
-              onChange={e => set('accountId', e.target.value)}
+            <Select
+              value={form.accountId || '__none__'}
+              onValueChange={value => set('accountId', value === '__none__' ? '' : value)}
             >
-              <option value="">请选择账户</option>
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
+              <SelectTrigger className="h-9 w-full"><SelectValue placeholder="请选择账户" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">请选择账户</SelectItem>
+                {accounts.map(a => <SelectItem key={a.id} value={String(a.id)}>{a.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1.5 col-span-2">
             <Label>从已有标的中选择</Label>
-            <select
-              className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
-              value={form.stockKey}
-              onChange={e => chooseStock(e.target.value)}
-            >
-              <option value="__custom__">手动填写</option>
-              {stocks.map(s => (
-                <option key={stockKey(s)} value={stockKey(s)}>
-                  {s.symbol} {s.name}（{s.market}）
-                </option>
-              ))}
-            </select>
+            <Select value={form.stockKey} onValueChange={chooseStock}>
+              <SelectTrigger className="h-9 w-full"><SelectValue placeholder="手动填写" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__custom__">手动填写</SelectItem>
+                {stocks.map(s => (
+                  <SelectItem key={stockKey(s)} value={stockKey(s)}>
+                    {s.symbol} {s.name}（{s.market}）
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <Label>股票代码 *</Label>
@@ -272,18 +274,24 @@ export function ManualTradeDialog({
           </div>
           <div className="space-y-1.5">
             <Label>市场</Label>
-            <select className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm" value={form.market} onChange={e => set('market', e.target.value)}>
-              <option value="CN">A 股</option>
-              <option value="HK">港股</option>
-              <option value="US">美股</option>
-            </select>
+            <Select value={form.market} onValueChange={value => set('market', value)}>
+              <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="CN">A 股</SelectItem>
+                <SelectItem value="HK">港股</SelectItem>
+                <SelectItem value="US">美股</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <Label>方向</Label>
-            <select className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm" value={form.direction} onChange={e => set('direction', e.target.value)}>
-              <option value="buy">买入</option>
-              <option value="sell">卖出</option>
-            </select>
+            <Select value={form.direction} onValueChange={value => set('direction', value as 'buy' | 'sell')}>
+              <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="buy">买入</SelectItem>
+                <SelectItem value="sell">卖出</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <Label>成交时间</Label>

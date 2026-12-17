@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -1726,4 +1727,211 @@ class LiveTradingAlert(Base):
     acknowledged_at = Column(DateTime, nullable=True)
     notified = Column(Boolean, default=False)
     notified_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class ReviewImportBatch(Base):
+    """复盘数据导入批次（一次上传 = 一个批次）"""
+
+    __tablename__ = "review_import_batches"
+    __table_args__ = (
+        Index("ix_review_batches_created", "created_at"),
+        Index("ix_review_batches_status", "status", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    batch_no = Column(String(32), nullable=False, unique=True)
+    source = Column(String(12), default="upload")
+    file_count = Column(Integer, default=0)
+    total_bytes = Column(Integer, default=0)
+    file_manifest = Column(JSON, default=list)
+    parser_code = Column(String(32), default="cms_day_v1")
+    import_mode = Column(String(12), default="auto")
+    data_start_date = Column(String(10), default="")
+    data_end_date = Column(String(10), default="")
+    bars_total_count = Column(Integer, default=0)
+    fundamental_stock_count = Column(Integer, default=0)
+    row_count = Column(Integer, default=0)
+    inserted_count = Column(Integer, default=0)
+    updated_count = Column(Integer, default=0)
+    skipped_count = Column(Integer, default=0)
+    error_count = Column(Integer, default=0)
+    rejected_file_count = Column(Integer, default=0)
+    adjust_event_count = Column(Integer, default=0)
+    fundamental_row_count = Column(Integer, default=0)
+    ext_series_count = Column(Integer, default=0)
+    status = Column(String(12), default="pending")
+    error_message = Column(Text, default="")
+    created_at = Column(DateTime, server_default=func.now())
+    finished_at = Column(DateTime, nullable=True)
+
+
+class ReviewStrategyConfig(Base):
+    """复盘策略配置（文案、参数、启停与展示顺序）"""
+
+    __tablename__ = "review_strategy_configs"
+    __table_args__ = (
+        Index("ix_review_configs_enabled", "enabled", "display_order"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    strategy_code = Column(String(64), nullable=False, unique=True)
+    display_name = Column(String(64), nullable=False)
+    description = Column(Text, default="")
+    buy_rules = Column(JSON, default=list)
+    sell_rules = Column(JSON, default=list)
+    panel_code = Column(String(16), default="")
+    params = Column(JSON, default=dict)
+    default_stop_mode = Column(String(8), default="normal")
+    enabled = Column(Boolean, default=True)
+    display_order = Column(Integer, default=100)
+    strategy_version = Column(String(16), default="v1")
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())
+
+
+class ReviewRun(Base):
+    """复盘计算运行（一次重算的执行记录）"""
+
+    __tablename__ = "review_runs"
+    __table_args__ = (Index("ix_review_runs_status", "status", "created_at"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    batch_id = Column(
+        Integer,
+        ForeignKey("review_import_batches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    trigger_type = Column(String(16), default="import")
+    scope = Column(String(12), default="incremental")
+    stock_keys = Column(JSON, default=list)
+    strategy_codes = Column(JSON, default=list)
+    status = Column(String(12), default="queued")
+    total_summaries = Column(Integer, default=0)
+    total_daily_points = Column(Integer, default=0)
+    failed_stock_keys = Column(JSON, default=list)
+    error_message = Column(Text, default="")
+    created_at = Column(DateTime, server_default=func.now())
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class ReviewStrategySummary(Base):
+    """复盘策略汇总（标的 × 策略 × 止损档位一行）"""
+
+    __tablename__ = "review_strategy_summaries"
+    __table_args__ = (
+        UniqueConstraint(
+            "stock_key", "strategy_code", "stop_mode", name="uq_review_summaries_key"
+        ),
+        UniqueConstraint(
+            "stock_code", "market", "strategy_code", "stop_mode",
+            name="uq_review_summaries_market_code",
+        ),
+        Index(
+            "ix_review_summaries_rank",
+            "strategy_code", "stop_mode", "strategy_return_pct",
+        ),
+        Index("ix_review_summaries_stock", "stock_key", "strategy_return_pct"),
+        Index(
+            "ix_review_summaries_type",
+            "stock_type", "strategy_code", "stop_mode", "strategy_return_pct",
+        ),
+        Index("ix_review_summaries_best", "stock_type", "is_best", "strategy_return_pct"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(
+        Integer,
+        ForeignKey("review_runs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    stock_code = Column(String(6), nullable=False)
+    market = Column(String(4), nullable=False)
+    stock_type = Column(String(8), nullable=False)
+    stock_key = Column(String(12), nullable=False)
+    strategy_code = Column(String(64), nullable=False)
+    strategy_version = Column(String(16), nullable=False)
+    stop_mode = Column(String(8), nullable=False)
+    window_start = Column(String(10), nullable=False)
+    window_end = Column(String(10), nullable=False)
+    trade_date_count = Column(Integer, default=0)
+    strategy_return_pct = Column(Float, default=0)
+    stock_return_pct = Column(Float, default=0)
+    max_drawdown_pct = Column(Float, default=0)
+    stock_max_drawdown_pct = Column(Float, default=0)
+    sharpe = Column(Float, default=0)
+    trade_count = Column(Integer, default=0)
+    win_count = Column(Integer, default=0)
+    win_rate = Column(Float, default=0)
+    current_status = Column(String(8), default="flat")
+    current_entry_date = Column(String(10), default="")
+    current_entry_price = Column(Float, nullable=True)
+    entry_price_adj = Column(Float, nullable=True)
+    score_peak = Column(SmallInteger, nullable=True)
+    score_trough = Column(SmallInteger, nullable=True)
+    data_quality = Column(String(12), default="ok")
+    is_best = Column(Boolean, default=False)
+    params_snapshot = Column(JSON, default=dict)
+    computed_at = Column(DateTime, server_default=func.now())
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())
+
+
+class ReviewStrategyResult(Base):
+    """复盘策略日结果（每个序列每个交易日一行）"""
+
+    __tablename__ = "review_strategy_results"
+    __table_args__ = (
+        UniqueConstraint("summary_id", "trade_date", name="uq_review_results_day"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    summary_id = Column(
+        Integer,
+        ForeignKey("review_strategy_summaries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    trade_date = Column(String(10), nullable=False)
+    strategy_pct = Column(Float, nullable=False)
+    stock_pct = Column(Float, nullable=False)
+    position = Column(Integer, nullable=False)
+    score = Column(SmallInteger, nullable=True)
+    computed_at = Column(DateTime, server_default=func.now())
+
+
+class ReviewStrategyTrade(Base):
+    """复盘策略交易明细（每笔买卖一行）"""
+
+    __tablename__ = "review_strategy_trades"
+    __table_args__ = (
+        Index("ix_review_trades_summary", "summary_id", "trade_date"),
+        Index("ix_review_trades_stock", "stock_key", "trade_date"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    summary_id = Column(
+        Integer,
+        ForeignKey("review_strategy_summaries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    stock_code = Column(String(6), nullable=False)
+    market = Column(String(4), nullable=False)
+    stock_type = Column(String(8), nullable=False)
+    stock_key = Column(String(12), nullable=False)
+    strategy_code = Column(String(64), nullable=False)
+    stop_mode = Column(String(8), nullable=False)
+    trade_date = Column(String(10), nullable=False)
+    direction = Column(String(4), nullable=False)
+    price = Column(Float, nullable=False)
+    price_adj = Column(Float, nullable=False)
+    shares = Column(Integer, default=0)
+    reason = Column(String(16), default="signal")
+    holding_days = Column(Integer, nullable=True)
+    return_pct = Column(Float, nullable=True)
+    equity_after = Column(Float, nullable=True)
+    entry_score = Column(SmallInteger, nullable=True)
+    exit_score = Column(SmallInteger, nullable=True)
+    score_peak = Column(SmallInteger, nullable=True)
+    score_trough = Column(SmallInteger, nullable=True)
     created_at = Column(DateTime, server_default=func.now())

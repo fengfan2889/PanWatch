@@ -17,6 +17,8 @@ export const pageLoaders = {
   dataSources: () => import('@/pages/DataSources'),
   settings: () => import('@/pages/Settings'),
   analysisDetail: () => import('@/pages/AnalysisDetail'),
+  review: () => import('@/pages/Review'),
+  tasks: () => import('@/pages/Tasks'),
 } as const
 
 export type RouteKey = keyof typeof pageLoaders
@@ -38,6 +40,8 @@ export const routePages = {
   DataSourcesPage: lazy(pageLoaders.dataSources),
   SettingsPage: lazy(pageLoaders.settings),
   AnalysisDetailPage: lazy(pageLoaders.analysisDetail),
+  ReviewPage: lazy(pageLoaders.review),
+  TasksPage: lazy(pageLoaders.tasks),
 } as const
 
 const routeMatchers: Array<{ key: RouteKey; matches: (pathname: string) => boolean }> = [
@@ -57,6 +61,8 @@ const routeMatchers: Array<{ key: RouteKey; matches: (pathname: string) => boole
   { key: 'dataSources', matches: pathname => pathname === '/datasources' },
   { key: 'settings', matches: pathname => pathname === '/settings' },
   { key: 'analysisDetail', matches: pathname => pathname.startsWith('/analysis/') },
+  { key: 'review', matches: pathname => pathname === '/review' },
+  { key: 'tasks', matches: pathname => pathname === '/tasks' },
 ]
 
 export function resolveRouteKey(pathname: string): RouteKey | null {

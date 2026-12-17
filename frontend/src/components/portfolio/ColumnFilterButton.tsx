@@ -194,7 +194,7 @@ export function ColumnFilterButton({
                 <button type="button" className="hover:text-foreground" onClick={() => patch({ kind: 'text', keyword: text.keyword ?? '', values: [] })}>清空</button>
               </div>
             </div>
-            <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-border/60 p-1.5">
+            <div className="max-h-48 space-y-1 overflow-y-auto scrollbar rounded-lg border border-border/60 p-1.5">
               {distinctOptions.map(value => {
                 const checked = (text.values ?? []).includes(value)
                 return (

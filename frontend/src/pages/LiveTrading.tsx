@@ -5,6 +5,7 @@ import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Input } from '@panwatch/base-ui/components/ui/input'
 import { Label } from '@panwatch/base-ui/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@panwatch/base-ui/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@panwatch/base-ui/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@panwatch/base-ui/components/ui/popover'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
@@ -980,14 +981,18 @@ export default function LiveTradingPage() {
           {accounts.length === 0 ? (
             <Button size="sm" onClick={() => setShowAddAcct(true)}><Plus className="h-4 w-4 mr-1" />新建账户</Button>
           ) : (
-            <select
-              className="h-8 rounded-md border border-border bg-background px-2 text-sm"
-              value={activeAccount || ''}
-              onChange={e => setActiveAccount(e.target.value ? Number(e.target.value) : null)}
+            <Select
+              value={activeAccount ? String(activeAccount) : '__all__'}
+              onValueChange={value => setActiveAccount(value === '__all__' ? null : Number(value))}
             >
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.broker ? ` · ${a.broker}` : ''}</option>)}
-              <option value="">全部账户</option>
-            </select>
+              <SelectTrigger className="h-8 w-auto text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {accounts.map(a => (
+                  <SelectItem key={a.id} value={String(a.id)}>{a.name}{a.broker ? ` · ${a.broker}` : ''}</SelectItem>
+                ))}
+                <SelectItem value="__all__">全部账户</SelectItem>
+              </SelectContent>
+            </Select>
           )}
           <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}><Upload className="h-4 w-4 mr-1" />导入流水</Button>
           <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { setImportFile(f); handleImportFile(f) } }} />
@@ -1110,7 +1115,7 @@ export default function LiveTradingPage() {
               <button type="button" className="ml-2 text-primary hover:underline" onClick={() => setArchiveFilters({})}>清除全部过滤</button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto scrollbar">
               <table className="w-full text-[12px]">
                 <thead><tr className="border-b border-border/30 bg-accent/20 text-[11px] font-semibold text-muted-foreground">
                   {renderArchiveHeader('stock_symbol', '代码', 'text', 'left', codeOptions)}
@@ -1423,7 +1428,7 @@ export default function LiveTradingPage() {
           ) : sortedTrades.length === 0 ? (
             <div className="py-16 text-center text-muted-foreground">没有符合当前过滤条件的记录。</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto scrollbar">
               <table className="w-full text-[12px]">
                 <thead><tr className="border-b border-border/30 bg-accent/20 text-[11px] font-semibold text-muted-foreground">
                   {renderFilterHeader({ columnKey: 'stock_symbol', label: '代码', kind: 'text', align: 'left', options: tradeCodeOptions, sort: tradeSort, onToggle: toggleTradeSort, filters: tradeFilters, onFilter: setTradeFilter })}
@@ -1488,7 +1493,7 @@ export default function LiveTradingPage() {
           ) : sortedAlerts.length === 0 ? (
             <div className="py-16 text-center text-muted-foreground">没有符合当前过滤条件的记录。</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto scrollbar">
               <table className="w-full text-[12px]">
                 <thead><tr className="border-b border-border/30 bg-accent/20 text-[11px] font-semibold text-muted-foreground">
                   {renderFilterHeader({ columnKey: 'created_at', label: '时间', kind: 'date', align: 'left', sort: alertSort, onToggle: toggleAlertSort, filters: alertFilters, onFilter: setAlertFilter })}
@@ -1539,7 +1544,7 @@ export default function LiveTradingPage() {
           {accounts.length === 0 ? (
             <div className="py-16 text-center text-muted-foreground">暂无账户，点击右上角"新建账户"开始。</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto scrollbar">
               <table className="w-full text-[12px]">
                 <thead><tr className="border-b border-border/30 bg-accent/20 text-[11px] font-semibold text-muted-foreground">
                   <th className="text-left px-4 py-2">账户名</th>
@@ -1664,11 +1669,14 @@ export default function LiveTradingPage() {
             </div>
             <div className="space-y-1.5">
               <Label>市场</Label>
-              <select className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm" value={newPosMarket} onChange={e => setNewPosMarket(e.target.value)}>
-                <option value="CN">A 股</option>
-                <option value="HK">港股</option>
-                <option value="US">美股</option>
-              </select>
+              <Select value={newPosMarket} onValueChange={setNewPosMarket}>
+                <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="CN">A 股</SelectItem>
+                  <SelectItem value="HK">港股</SelectItem>
+                  <SelectItem value="US">美股</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <Label>股票名称 (可选)</Label>
@@ -1684,13 +1692,16 @@ export default function LiveTradingPage() {
             </div>
             <div className="space-y-1.5 col-span-2">
               <Label>交易风格 (可选)</Label>
-              <select className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm" value={newPosStyle} onChange={e => setNewPosStyle(e.target.value)}>
-                <option value="">不指定</option>
-                <option value="long">趋势</option>
-                <option value="swing">波段</option>
-                <option value="day">日内</option>
-                <option value="value">价值</option>
-              </select>
+              <Select value={newPosStyle || '__none__'} onValueChange={value => setNewPosStyle(value === '__none__' ? '' : value)}>
+                <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">不指定</SelectItem>
+                  <SelectItem value="long">趋势</SelectItem>
+                  <SelectItem value="swing">波段</SelectItem>
+                  <SelectItem value="day">日内</SelectItem>
+                  <SelectItem value="value">价值</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <div className="flex justify-end gap-2 mt-4">

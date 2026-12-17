@@ -1,6 +1,6 @@
 import { Suspense, useState, useEffect, useRef } from 'react'
 import { Routes, Route, NavLink, useLocation, Navigate } from 'react-router-dom'
-import { TrendingUp, Bot, ScrollText, Settings, List, Database, Clock, LayoutDashboard, Github, BellRing, Sparkles, Activity, ClipboardCheck, MessageCircle, Compass, Wallet } from 'lucide-react'
+import { TrendingUp, Bot, ScrollText, Settings, List, Database, Clock, LayoutDashboard, Github, BellRing, Sparkles, Activity, ClipboardCheck, MessageCircle, Compass, Wallet, Timer } from 'lucide-react'
 import { useTheme } from '@/hooks/use-theme'
 import { appApi } from '@panwatch/api/app'
 import { fetchAPI, isAuthenticated } from '@panwatch/api/client'
@@ -26,6 +26,7 @@ const {
   OpportunitiesPage,
   StocksPage,
   CashFlowsPage,
+  ReviewPage,
   AgentsPage,
   SettingsPage,
   DataSourcesPage,
@@ -36,6 +37,7 @@ const {
   LiveTradingPage,
   EvaluationsPage,
   AssistantPage,
+  TasksPage,
 } = routePages
 
 const NAV_ITEMS: Array<{ to: string; icon: typeof LayoutDashboard; labelKey: NavigationItemKey }> = [
@@ -44,10 +46,12 @@ const NAV_ITEMS: Array<{ to: string; icon: typeof LayoutDashboard; labelKey: Nav
   { to: '/assistant', icon: MessageCircle, labelKey: 'assistant' },
   { to: '/opportunities', icon: Sparkles, labelKey: 'opportunities' },
   { to: '/live-trading', icon: Wallet, labelKey: 'liveTrading' },
-  { to: '/paper-trading', icon: Activity, labelKey: 'paperTrading' },
+  { to: '/review', icon: ScrollText, labelKey: 'review' },
   { to: '/alerts', icon: BellRing, labelKey: 'alerts' },
   { to: '/agents', icon: Bot, labelKey: 'agents' },
+  { to: '/tasks', icon: Timer, labelKey: 'tasks' },
   { to: '/evaluations', icon: ClipboardCheck, labelKey: 'evaluations' },
+  { to: '/paper-trading', icon: Activity, labelKey: 'paperTrading' },
   { to: '/history', icon: Clock, labelKey: 'history' },
   { to: '/datasources', icon: Database, labelKey: 'dataSources' },
   { to: '/settings', icon: Settings, labelKey: 'settings' },
@@ -314,7 +318,9 @@ function App() {
               <Route path="/opportunities" element={<OpportunitiesPage />} />
               <Route path="/portfolio" element={<StocksPage />} />
               <Route path="/cash-flows" element={<CashFlowsPage />} />
+              <Route path="/review" element={<ReviewPage />} />
               <Route path="/agents" element={<AgentsPage />} />
+              <Route path="/tasks" element={<TasksPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />
               <Route path="/paper-trading" element={<PaperTradingPage />} />

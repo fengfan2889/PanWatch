@@ -1,0 +1,57 @@
+{
+  "dialog": {
+    "className": "#32770",
+    "titleContains": "盘后数据下载"
+  },
+  "checkboxes": [
+    {
+      "controlId": 2270,
+      "className": "Static",
+      "text": "较长日线段没有下载时,可点击此处获取日线完整包"
+    },
+    {
+      "controlId": 1420,
+      "className": "Button",
+      "text": "下载所有AB股类品种的日线数据"
+    },
+    {
+      "controlId": 1,
+      "className": "Button",
+      "text": "开始下载"
+    },
+    {
+      "controlId": 1726,
+      "className": "Static",
+      "text": "  下载数据覆盖本地原有数据。本地选股、报表分析、日线以上周期本地复权等需要使用这些数据。网络慢时请酌情下载，选择较少品种和较短时间段。\n  交易日在15:45后才能下载到当天沪深京数据，其它市场行情数据请在相应市场收盘以后下载。\n  日线以上周期数据通过下载日线数据生成，5倍数的分钟线数据通过5分钟线生成，其它分钟线数据通过1分钟线生成。"
+    }
+  ],
+  "buttons": [
+    {
+      "controlId": 1,
+      "className": "Button",
+      "text": "开始下载"
+    }
+  ],
+  "progress": [
+    {
+      "controlId": 2270,
+      "className": "Static",
+      "text": "较长日线段没有下载时,可点击此处获取日线完整包"
+    },
+    {
+      "controlId": 1420,
+      "className": "Button",
+      "text": "下载所有AB股类品种的日线数据"
+    },
+    {
+      "controlId": 1,
+      "className": "Button",
+      "text": "开始下载"
+    },
+    {
+      "controlId": 1726,
+      "className": "Static",
+      "text": "  下载数据覆盖本地原有数据。本地选股、报表分析、日线以上周期本地复权等需要使用这些数据。网络慢时请酌情下载，选择较少品种和较短时间段。\n  交易日在15:45后才能下载到当天沪深京数据，其它市场行情数据请在相应市场收盘以后下载。\n  日线以上周期数据通过下载日线数据生成，5倍数的分钟线数据通过5分钟线生成，其它分钟线数据通过1分钟线生成。"
+    }
+  ]
+}

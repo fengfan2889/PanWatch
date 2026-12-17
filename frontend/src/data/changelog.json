@@ -1,6 +1,229 @@
 {
   "releases": [
     {
+      "version": "0.1.49-20261215113259",
+      "released_at": "2026-12-15T11:32:59+08:00",
+      "commit": "d7bb4346ef5616cfe0360e300053a528c8c687c6",
+      "title": "本地组件重启要求",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "fix",
+          "text": "本机发布脚本在 PUBLISHED.txt 写入 restart_required=true，并提示已运行的同步组件必须关闭旧窗口重新运行 start_agent.cmd 才会加载新代码"
+        },
+        {
+          "module": "other",
+          "kind": "docs",
+          "text": "本地交付 skill 升至 1.9.1，补充「本地组件改动后需重启已运行服务」规则"
+        }
+      ]
+    },
+    {
+      "version": "0.1.48-20261215112955",
+      "released_at": "2026-12-15T11:29:55+08:00",
+      "commit": "d7bb4346ef5616cfe0360e300053a528c8c687c6",
+      "title": "本地组件本机发布流程",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "新增本机同步组件发布脚本与 skill 规则：agent 改动直接同步到 panwatch-review-agent 目录，保留 .venv 与带 token 的启动脚本"
+        },
+        {
+          "module": "indicator",
+          "kind": "refactor",
+          "text": "网页下载包与本机发布脚本共用 agent 文件清单，避免两条发布路径漂移"
+        }
+      ]
+    },
+    {
+      "version": "0.1.47-20261215110406",
+      "released_at": "2026-12-15T11:04:06+08:00",
+      "commit": "d7bb4346ef5616cfe0360e300053a528c8c687c6",
+      "title": "同步组件下载与诊断提示",
+      "items": [
+        {
+          "module": "ui",
+          "kind": "fix",
+          "text": "下载同步组件请求补上 Authorization 头，并把 HTTP 状态显示在页面提示中"
+        },
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "复盘页顶部增加下载同步组件按钮；未检测到本地组件时明确提示安装步骤"
+        }
+      ]
+    },
+    {
+      "version": "0.1.46-20261215103257",
+      "released_at": "2026-12-15T10:32:57+08:00",
+      "commit": "d7bb4346ef5616cfe0360e300053a528c8c687c6",
+      "title": "本地同步组件支持网页端部署",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "新增 /review/agent/package：网页端按当前登录态生成带配置的同步组件安装包"
+        },
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "数据同步弹窗增加部署步骤说明与「下载同步组件」按钮"
+        },
+        {
+          "module": "indicator",
+          "kind": "fix",
+          "text": "Local Agent CORS 放行服务端 origin，并允许通过环境变量追加来源"
+        }
+      ]
+    },
+    {
+      "version": "0.1.45-20261215102313",
+      "released_at": "2026-12-15T10:23:13+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "复盘入口前置",
+      "items": [
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "将「指标复盘」移入主导航前六项；「模拟盘」移入右上角头像下拉菜单，路由与功能不变"
+        },
+        {
+          "module": "other",
+          "kind": "docs",
+          "text": "补齐 0.1.45 更新说明"
+        }
+      ]
+    },
+    {
+      "version": "0.1.44-20261215094454",
+      "released_at": "2026-12-15T09:44:54+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "前端并发测试稳定性",
+      "items": [
+        {
+          "module": "other",
+          "kind": "test",
+          "text": "将 Vitest 单测与 hook 超时放宽到 20s，消除并发运行 90 个测试文件时的偶发超时"
+        },
+        {
+          "module": "other",
+          "kind": "docs",
+          "text": "补齐 0.1.44 更新说明"
+        }
+      ]
+    },
+    {
+      "version": "0.1.43-20261215093702",
+      "released_at": "2026-12-15T09:37:02+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "前端测试与本地化收尾",
+      "items": [
+        {
+          "module": "ui",
+          "kind": "fix",
+          "text": "切换语言时同步更新浏览器标题；修正建议徽标与路由加载器的过期测试断言"
+        },
+        {
+          "module": "other",
+          "kind": "docs",
+          "text": "补齐 0.1.43 更新说明，保持 VERSION、changelog.json、CHANGELOG.md 一致"
+        }
+      ]
+    },
+    {
+      "version": "0.1.42-20261215091419",
+      "released_at": "2026-12-15T09:14:19+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "复盘增量计算与前端验收收尾",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "复盘结果支持 need≤20 按日追加、跨年锚点重建、一字涨跌停成交顺延、批量写入与失败标的 stale 标记"
+        },
+        {
+          "module": "indicator",
+          "kind": "fix",
+          "text": "gbbq 未匹配标的事件写入 events_pending.jsonl；总分策略前后端共用评分 fixture"
+        },
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "/review 补齐类型/板块筛选、策略列折叠与指数时板块置灰；修复仓库既有 UI primitive 违规，完整前端 build 通过"
+        },
+        {
+          "module": "other",
+          "kind": "test",
+          "text": "新增增量追加、跨年重建、涨跌停顺延、待生效事件与共享评分用例"
+        }
+      ]
+    },
+    {
+      "version": "0.1.41-20261214181444",
+      "released_at": "2026-12-14T18:14:44+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "独立行情联调通过",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "Python 自动联调脚本支持点击「游客(独立行情)」进入免登录行情模式，并自动发送 .933 打开盘后数据下载"
+        },
+        {
+          "module": "indicator",
+          "kind": "fix",
+          "text": "Win32 控件文本改用 Unicode 消息读取，真实 selectors.json 已固化「下载所有AB股类品种的日线数据」与「开始下载」"
+        },
+        {
+          "module": "other",
+          "kind": "test",
+          "text": "真实 TdxW.exe 联调通过：主窗口 TdxW_MainFrame_Class、下载对话框 #32770、控件三元组采样成功"
+        }
+      ]
+    },
+    {
+      "version": "0.1.40-20261214174216",
+      "released_at": "2026-12-14T17:42:16+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "客户端自动联调与版本说明补齐",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "新增 Python 客户端自动联调脚本：启动 TdxW.exe、发送 .933、采样 Win32 控件并固化 selectors.json"
+        },
+        {
+          "module": "other",
+          "kind": "docs",
+          "text": "补齐 0.1.39 与 0.1.40 更新说明，使 VERSION、changelog.json、CHANGELOG.md 三者一致"
+        }
+      ]
+    },
+    {
+      "version": "0.1.39-20261214171205",
+      "released_at": "2026-12-14T17:12:05+08:00",
+      "commit": "1838dbc0d192884eeb7ad88b9295bfbf5903c6d3",
+      "title": "复盘模块主体开发完成",
+      "items": [
+        {
+          "module": "indicator",
+          "kind": "feat",
+          "text": "完成复盘模块 P0–P5：迁移 143、四类解析器、21 序列策略、总分策略、查询/导入/同步 API 与客户端 Local Agent"
+        },
+        {
+          "module": "ui",
+          "kind": "feat",
+          "text": "新增 /review 列表与策略详情：9 主列 + 6 策略列、三态排序、分值变化、上传/同步弹窗"
+        },
+        {
+          "module": "other",
+          "kind": "fix",
+          "text": "修复时间敏感测试、模板导入测试缺失表与无 make 环境下测试失败"
+        }
+      ]
+    },
+    {
       "version": "0.1.24-20261212231806",
       "released_at": "2026-12-12T23:18:06+08:00",
       "commit": "d55df8cd91805ec3e7b90700ed0b19888f83fa22",

@@ -1159,6 +1159,13 @@ def build_scheduler() -> AgentScheduler:
     return sched
 
 
+def run_mcp_log_cleanup() -> int:
+    """手动触发 MCP 审计日志清理，返回删除条数（任务中心调用）。"""
+    from src.modules.administration.api.mcp import prune_mcp_logs
+
+    return prune_mcp_logs()
+
+
 def register_mcp_log_cleanup(sched: AgentScheduler) -> None:
     """Register MCP audit-log retention on the wrapped APScheduler instance.
 

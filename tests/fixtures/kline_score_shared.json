@@ -1,0 +1,58 @@
+[
+  {
+    "input": {},
+    "score": 0,
+    "action": "watch",
+    "evidence": []
+  },
+  {
+    "input": {
+      "trend": "多头排列",
+      "macd_status": "金叉",
+      "volume_trend": "放量"
+    },
+    "score": 5,
+    "action": "buy",
+    "evidence": [
+      { "key": "trendBull", "delta": 2 },
+      { "key": "macdGolden", "delta": 2 },
+      { "key": "volumeUp", "delta": 1 }
+    ]
+  },
+  {
+    "input": {
+      "trend": "空头排列",
+      "macd_status": "死叉",
+      "rsi_status": "超买",
+      "kdj_cross": "死叉",
+      "boll_status": "突破上轨",
+      "volume_trend": "缩量"
+    },
+    "score": -8,
+    "action": "avoid",
+    "evidence": [
+      { "key": "trendBear", "delta": -2 },
+      { "key": "macdDeath", "delta": -2 },
+      { "key": "rsiOverbought", "delta": -1 },
+      { "key": "kdjDeath", "delta": -1 },
+      { "key": "bollUpper", "delta": -1 },
+      { "key": "volumeDown", "delta": -1 }
+    ]
+  },
+  {
+    "input": {
+      "trend": "均线交织",
+      "rsi_status": "中性",
+      "last_close": 10.21,
+      "support": 10,
+      "resistance": 10.3
+    },
+    "score": -1,
+    "action": "watch",
+    "evidence": [
+      { "key": "trendMixed", "delta": 0 },
+      { "key": "rsiNeutral", "delta": 0 },
+      { "key": "nearResistance", "delta": -1 }
+    ]
+  }
+]

@@ -16,5 +16,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./tests/setup.ts'],
+    // 并发跑 90 个测试文件时，jsdom 下的 UI 用例偶发超过默认 5s；放宽到 20s。
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 })

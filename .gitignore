@@ -35,3 +35,5 @@ docs/superpowers/
 /.workbuddy-ai/memory/*
 /.workbuddy-ai/tmp/*
 
+/panwatch-review-agent/
+/.workbuddy/memory/2026-12-16.md
